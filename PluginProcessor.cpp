@@ -394,7 +394,7 @@ void ImpulseProcessor::handleMidi (const juce::MidiBuffer& midiBuf)
         }
         else if (type == learnToggle)
         {
-            if (edgeOnly || toggleMomentary.load()) { if (on && ! ccHeld[j]) queueValue (j, effective (j) > 0.5f ? 0.0f : 1.0f); }
+            if (edgeOnly) { if (on && ! ccHeld[j]) queueValue (j, effective (j) > 0.5f ? 0.0f : 1.0f); }   // footswitch MIDI : 127 = on / 0 = off (menu final)
             else queueValue (j, on ? 1.0f : 0.0f);           // footswitch a accrochage : 127 = on, 0 = off
         }
         ccHeld[j] = on;

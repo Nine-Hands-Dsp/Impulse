@@ -945,7 +945,7 @@ public:
             if (names.isEmpty()) loadM.addItem (590, "No preset saved yet", false);
             for (int i = 0; i < names.size() && i < 400; ++i) loadM.addItem (600 + i, names[i], true, names[i] == cur);
             loadM.addSeparator();
-            loadM.addItem (505, "Import preset from file...");
+            NineHandsMenu::addItem (loadM, 505, "Import preset from file...", NineHandsMenu::icoLoad);
             addSaveItems (saveM);
             m.addSubMenu ("Load user preset", loadM);
             m.addSubMenu ("Save user preset", saveM);
@@ -971,18 +971,10 @@ public:
         auto& ap = proc.apvts;
         const bool norm = ap.getRawParameterValue ("normalize")->load() > 0.5f;
         const float low = ap.getRawParameterValue ("lowcut")->load(), high = ap.getRawParameterValue ("highcut")->load();
-        juce::PopupMenu settings, lowM, highM, folderM;
-        settings.addItem (2, "Colour...");
-        {
-            const auto def = ImpulseSettings::irFolder (JucePlugin_Name);
-            folderM.addSectionHeader (def.isDirectory() ? def.getFullPathName() : juce::String ("No default folder (last folder used)"));
-            folderM.addItem (40, "Choose default IR folder...");
-            folderM.addItem (41, "Show default IR folder", def.isDirectory());
-            folderM.addItem (42, "No default folder (use last folder)", def != juce::File(), def == juce::File());
-            settings.addSubMenu ("IR folder", folderM);
-        }
+        juce::PopupMenu settings, lowM, highM;
+        settings.addSectionHeader ("Engine");
+        settings.addItem (1, "Normalize IRs (TONE3000 law)", true, norm);
         settings.addSeparator();
-        settings.addItem (1, "Normalize IRs (level match, TONE3000 law)", true, norm);
         for (int i = 0; i < 7; ++i) lowM.addItem (10 + i, i == 0 ? juce::String ("Off") : juce::String (kLows[i]) + " Hz", true, std::abs (low - (float) kLows[i]) < 1.0f);
         for (int i = 0; i < 7; ++i) highM.addItem (20 + i, i == 0 ? juce::String ("Off") : juce::String (kHighs[i] / 1000.0, 1).replace (".0", "") + " kHz", true, std::abs (high - (float) kHighs[i]) < 10.0f);
         settings.addSubMenu ("Low cut", lowM);
@@ -992,23 +984,23 @@ public:
 
         juce::PopupMenu midi;
         midi.addSectionHeader ("MIDI Learn");
-        for (int i = 0; i < ImpulseProcessor::numLearn; ++i)
+        for (int k = 0; k < ImpulseProcessor::numLearn; ++k)
         {
+            const int i = k == ImpulseProcessor::numLearn - 1 ? 9 : (k >= 9 ? k + 1 : k);      // Power en dernier
             const auto t = proc.learnAssignText (i);
-            midi.addItem (1000 + i, juce::String ("Learn: ") + ImpulseProcessor::learnDef (i).name + "  (" + (t == "none" ? juce::String ("not assigned") : t) + ")", true, lt == i);
+            NineHandsMenu::addItem (midi, 1000 + i, juce::String ("Learn: ") + ImpulseProcessor::learnDef (i).name + " (" + (t == "none" ? juce::String ("not assigned") : t) + ")",
+                                    i == 9 ? NineHandsMenu::icoSwitch : NineHandsMenu::icoMidi, true, lt == i);
         }
         midi.addSeparator();
         midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
         midi.addItem (1201, "Clear all MIDI assignments");
-        midi.addSeparator();
-        midi.addItem (1203, "MIDI footswitch latching (127 = on / 0 = off)", true, ! proc.toggleMomentary.load());
-        midi.addItem (1202, "MIDI footswitch momentary (toggle each press)", true, proc.toggleMomentary.load());
         m.addSubMenu ("MIDI", midi);
         m.addSeparator();
 
         juce::PopupMenu sizes;
         addSizeItems (sizes, *this);
         m.addSubMenu ("Plugin size", sizes);
+        NineHandsMenu::addItem (m, 2, "Colour", NineHandsMenu::icoGlow);
         return m;
     }
 
@@ -1072,7 +1064,7 @@ private:
         const auto cur = proc.getPresetName();
         m.addItem (502, "Save preset as...");
         m.addItem (501, cur.isNotEmpty() ? "Save \"" + cur + "\"" : juce::String ("Save preset"), cur.isNotEmpty());
-        m.addItem (503, cur.isNotEmpty() ? "Delete \"" + cur + "\"" : juce::String ("Delete preset"), cur.isNotEmpty());
+        NineHandsMenu::addItem (m, 503, cur.isNotEmpty() ? "Delete \"" + cur + "\"" : juce::String ("Delete preset"), NineHandsMenu::icoClear, cur.isNotEmpty());
         m.addSeparator();
         m.addItem (504, "Export preset to file...");
         m.addItem (506, "Open presets folder");
@@ -1474,7 +1466,7 @@ static void addSizeItems (juce::PopupMenu& m, juce::Component& c)
         defSizes.addItem (NineHandsWindow::idDefault + i, names[i], true, i == def);
     }
     m.addSeparator();
-    m.addSubMenu ("Default size (new windows)", defSizes);
+    m.addSubMenu ("Default size", defSizes);
 }
 
 static bool handleSizeChoice (int r, juce::Component* c)
