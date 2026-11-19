@@ -1,4 +1,6 @@
 #include "PluginProcessor.h"
+#include "NhdRelink.h"
+#include "IRLibrary.h"
 #include "NhdStack.h"
 #include "PluginEditor.h"
 #include "ColourPicker.h"
@@ -720,6 +722,19 @@ void ImpulseProcessor::updateTail()
 }
 
 // ============================================================================ etat (projet) et presets
+// dossier des IR de l'utilisateur : celui choisi dans Impulse, sinon le dossier de la bibliotheque
+static juce::File irLibraryRoot()
+{
+    const auto dir = ImpulseSettings::irFolder (JucePlugin_Name);
+    if (dir.isDirectory()) return dir;
+    if (auto x = juce::XmlDocument::parse (CaptureLibrary::settingsDir().getChildFile ("library.xml")))
+    {
+        const juce::File r (x->getStringAttribute ("root"));
+        if (juce::File::isAbsolutePath (r.getFullPathName()) && r.isDirectory()) return r;
+    }
+    return {};
+}
+
 std::unique_ptr<juce::XmlElement> ImpulseProcessor::buildStateXml (bool embedIRs) const
 {
     auto xml = std::make_unique<juce::XmlElement> ("IMPULSE");
@@ -734,6 +749,10 @@ std::unique_ptr<juce::XmlElement> ImpulseProcessor::buildStateXml (bool embedIRs
         e->setAttribute ("index", s);
         e->setAttribute ("name", slot.info.name);
         e->setAttribute ("path", slot.info.path);
+        {
+            const juce::File pf (slot.info.path);
+            if (juce::File::isAbsolutePath (slot.info.path) && pf.existsAsFile()) e->setAttribute ("size", juce::String (pf.getSize()));
+        }
         e->setAttribute ("bits", slot.info.bits);
         e->setAttribute ("float", slot.info.isFloat ? 1 : 0);
         e->setAttribute ("lengthMs", slot.info.lengthMs);
@@ -778,6 +797,12 @@ void ImpulseProcessor::applyStateXml (const juce::XmlElement& xml)
         const juce::String path = e->getStringAttribute ("path");
         if (path.isNotEmpty() && juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile() && loadIR (s, juce::File (path)))
             continue;
+        // autre ordinateur ou fichier deplace : IR installee par Session ou de meme nom dans la bibliotheque
+        {
+            const auto found = nhd::Relink::find (path, e->getStringAttribute ("name"),
+                                                  e->getStringAttribute ("size", "-1").getLargeIntValue(), irLibraryRoot());
+            if (found.existsAsFile() && loadIR (s, found)) continue;
+        }
         // fichier introuvable : copie enregistree
         const int ch = e->getIntAttribute ("channels", 0), ns = e->getIntAttribute ("samples", 0);
         const double rate = e->getDoubleAttribute ("rate", 0.0);
