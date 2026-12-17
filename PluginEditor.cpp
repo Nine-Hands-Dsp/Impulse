@@ -579,9 +579,17 @@ struct LibHost
         if (dir.isDirectory() && dir != library.getRoot()) library.setRoot (dir);
         else library.ensureScanned();
     }
-    struct SlotView { CaptureMeta meta; };
-    SlotView getSlotInfo (int s) const { SlotView v; v.meta.path = ip.getInfo (s).path; return v; }
-    void loadCapture (int s, const juce::File& f) { if (ip.loadIR (s, f)) library.addRecent (f.getFullPathName()); }
+    struct SlotView { CaptureMeta meta; bool fromEmbedded = false; };
+    SlotView getSlotInfo (int s) const { SlotView v; const auto inf = ip.getInfo (s); v.meta.path = inf.path; v.fromEmbedded = inf.fromEmbedded; return v; }
+    void loadCapture (int s, const juce::File& f)
+    {
+        // IR ecoute depuis TONE3000 (avant de le garder) : pas dans les recents
+        if (ip.loadIR (s, f) && f.getParentDirectory() != CaptureLibrary::settingsDir().getChildFile ("Audition")) library.addRecent (f.getFullPathName());
+    }
+    void clearCapture (int s) { ip.clearIR (s); }
+    void getStateInformation (juce::MemoryBlock& b) { ip.getStateInformation (b); }
+    void setStateInformation (const void* d, int n) { ip.setStateInformation (d, n); }
+    bool getLastRiff (std::vector<float>&, double&) const { return false; }     // pas de recherche par le son dans Impulse
     juce::File startFolder (int s) const { return ip.startFolder (s); }
 
     ImpulseProcessor& ip;
