@@ -1,5 +1,10 @@
 # Impulse - historique des modifications
 
+## 1.7.5 (18 dec. 2026)
+- TONE3000 : ecoute avant chargement sur les tuiles d'IR (bouton lecture en haut a droite) : l'IR joue a la place du votre ; bandeau « Listening » avec KEEP (synchronise le tone et charge l'IR ecoute depuis le dossier d'IR) et STOP (l'IR d'avant revient). Fermer la bibliotheque arrete l'ecoute. Les IR ecoutes ne vont pas dans les recents.
+- Tuiles TONE3000 : le texte ne deborde plus jamais de la tuile (titre, auteur, contenu limites a la tuile, quelle que soit la taille de la fenetre).
+- Client TONE3000 commun avec Ampire 1.3.3 (requetes JSON, delais de reponse plus longs quand il le faut). La recherche par le son n'est pas proposee dans Impulse : TONE3000 ne la fait que sur les captures, pas sur les IR.
+
 ## 1.7.4 (17 dec. 2026)
 - Reverbes longues sans craquement aux petites tailles de tampon (repris du plugin TONE3000 0.0.14) : une IR de plus de 1024 echantillons est coupee en deux. La tete est convoluee comme avant, la queue sur son propre thread, puis rajoutee exactement 1024 echantillons plus tard (meme resultat, sans latence ajoutee). Le thread audio finit lui-meme ce que le thread n'a pas eu le temps de faire : le son ne depend jamais du minutage. Gros blocs et rendu hors temps reel : tout est calcule directement.
 - Fusion de la version GitHub (1.7.1, 19 nov. : IR introuvable retrouvee via la table de Session ou le dossier d'IR) et de la version locale du NAS (1.7.1 a 1.7.3, 30 nov. : bibliotheque d'IR affichee des l'ouverture, menus des champs de texte, taille par defaut, fermeture de REAPER).
