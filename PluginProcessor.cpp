@@ -1,4 +1,6 @@
 #include "PluginProcessor.h"
+#include "NhdRelink.h"
+#include "IRLibrary.h"
 #include "NhdStack.h"
 #include "PluginEditor.h"
 #include "ColourPicker.h"
@@ -155,6 +157,14 @@ ImpulseProcessor::ImpulseProcessor()
 {
     for (auto& c : conv)
         c = std::make_unique<juce::dsp::Convolution> (juce::dsp::Convolution::NonUniform { 4096 }, convQueue);
+    for (int s = 0; s < numSlots; ++s)
+    {
+        // queue : meme moteur JUCE que TONE3000 (non uniforme, tete de 128 echantillons = taille des paquets du thread)
+        auto tc = std::make_unique<juce::dsp::Convolution> (juce::dsp::Convolution::NonUniform { kIrTailChunk }, convQueue);
+        tailConv[s] = tc.get();
+        irTail[s] = std::make_unique<IrTail> (std::move (tc));
+        tailOn[s].store (false);
+    }
     for (auto& h : hasIR) h.store (false);
 
     pActive = apvts.getRawParameterValue ("active");     pMix = apvts.getRawParameterValue ("mix");
@@ -201,6 +211,12 @@ void ImpulseProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     const juce::dsp::ProcessSpec spec { hostRate, (juce::uint32) maxBlock, 2 };
 
     for (auto& c : conv) { c->prepare (spec); c->reset(); }
+    for (int s = 0; s < numSlots; ++s)
+    {
+        tailConv[s]->prepare ({ hostRate, (juce::uint32) kIrTailChunk, 2 });
+        irTail[s]->reset();
+        tailWasOn[s] = false;
+    }
     for (int s = 0; s < numSlots; ++s) pushKernel (s);     // IR re-echantillonnees a la frequence de l'hote
 
     for (int c = 0; c < 2; ++c) adaaX[c] = 0.0f;
@@ -343,16 +359,23 @@ void ImpulseProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         // ---- convolution (moteur JUCE partitionne, sans latence, fondu interne au changement d'IR)
         const bool runA = loadedA || std::abs (smGA.b) > 1.0e-5f;
         const bool runB = loadedB || std::abs (smGB.b) > 1.0e-5f;
-        if (runA)
+        //      IR longue : la tete (1024 echantillons) est convoluee ici, la queue sur son propre thread (IrTail, repris
+        //      de TONE3000 0.0.14) et rajoutee 1024 echantillons plus tard ; le thread audio finit lui-meme ce que le
+        //      thread n'a pas eu le temps de faire, le resultat ne depend donc jamais du minutage.
+        //      Gros blocs (> 512) ou rendu hors temps reel : la queue est calculee ici, sans thread.
+        const bool threadedTail = ! isNonRealtime() && n <= IrTail::kMaxThreadedBlock;
+        auto runSlot = [&] (int s, juce::AudioBuffer<float>& buf)
         {
-            juce::dsp::AudioBlock<float> b (bufA.getArrayOfWritePointers(), (size_t) nCh, (size_t) n);
-            conv[0]->process (juce::dsp::ProcessContextReplacing<float> (b));
-        }
-        if (runB)
-        {
-            juce::dsp::AudioBlock<float> b (bufB.getArrayOfWritePointers(), (size_t) nCh, (size_t) n);
-            conv[1]->process (juce::dsp::ProcessContextReplacing<float> (b));
-        }
+            juce::dsp::AudioBlock<float> b (buf.getArrayOfWritePointers(), (size_t) nCh, (size_t) n);
+            const bool useTail = tailOn[s].load (std::memory_order_acquire);
+            if (useTail && ! tailWasOn[s]) irTail[s]->reset();          // queue (re)activee : anneau propre
+            tailWasOn[s] = useTail;
+            if (useTail) irTail[s]->push (b, threadedTail);           // l'entree, avant la convolution en place
+            conv[s]->process (juce::dsp::ProcessContextReplacing<float> (b));
+            if (useTail) irTail[s]->addTo (b);
+        };
+        if (runA) runSlot (0, bufA);
+        if (runB) runSlot (1, bufB);
 
         // ---- melange A / B, filtres, power
         for (int i = 0; i < n; ++i)
@@ -545,7 +568,25 @@ void ImpulseProcessor::pushKernel (int s)
     kernel.applyGain (g);
     slot.info.normDb = juce::Decibels::gainToDecibels (g, -120.0f);
     const auto stereo = kernel.getNumChannels() > 1 ? juce::dsp::Convolution::Stereo::yes : juce::dsp::Convolution::Stereo::no;
-    conv[s]->loadImpulseResponse (std::move (kernel), hostRate, stereo, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+    // IR longue : tete (1024 echantillons) dans le moteur principal, le reste dans le moteur de la queue (thread a part)
+    const int len = kernel.getNumSamples();
+    if (len > kIrTailSplit)
+    {
+        juce::AudioBuffer<float> head (kernel.getNumChannels(), kIrTailSplit), tail (kernel.getNumChannels(), len - kIrTailSplit);
+        for (int c = 0; c < kernel.getNumChannels(); ++c)
+        {
+            head.copyFrom (c, 0, kernel, c, 0, kIrTailSplit);
+            tail.copyFrom (c, 0, kernel, c, kIrTailSplit, len - kIrTailSplit);
+        }
+        tailConv[s]->loadImpulseResponse (std::move (tail), hostRate, stereo, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+        conv[s]->loadImpulseResponse (std::move (head), hostRate, stereo, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+        tailOn[s].store (true, std::memory_order_release);
+    }
+    else
+    {
+        tailOn[s].store (false, std::memory_order_release);
+        conv[s]->loadImpulseResponse (std::move (kernel), hostRate, stereo, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+    }
 }
 
 // ============================================================================ IR : chargement
@@ -665,6 +706,7 @@ bool ImpulseProcessor::setSlotData (int s, juce::AudioBuffer<float>&& data, doub
 void ImpulseProcessor::clearIR (int s)
 {
     if (s < 0 || s >= numSlots) return;
+    tailOn[s].store (false, std::memory_order_release);
     hasIR[s].store (false);
     {
         const juce::ScopedLock sl (slotLock);
@@ -720,6 +762,19 @@ void ImpulseProcessor::updateTail()
 }
 
 // ============================================================================ etat (projet) et presets
+// dossier des IR de l'utilisateur : celui choisi dans Impulse, sinon le dossier de la bibliotheque
+static juce::File irLibraryRoot()
+{
+    const auto dir = ImpulseSettings::irFolder (JucePlugin_Name);
+    if (dir.isDirectory()) return dir;
+    if (auto x = juce::XmlDocument::parse (CaptureLibrary::settingsDir().getChildFile ("library.xml")))
+    {
+        const juce::File r (x->getStringAttribute ("root"));
+        if (juce::File::isAbsolutePath (r.getFullPathName()) && r.isDirectory()) return r;
+    }
+    return {};
+}
+
 std::unique_ptr<juce::XmlElement> ImpulseProcessor::buildStateXml (bool embedIRs) const
 {
     auto xml = std::make_unique<juce::XmlElement> ("IMPULSE");
@@ -734,6 +789,10 @@ std::unique_ptr<juce::XmlElement> ImpulseProcessor::buildStateXml (bool embedIRs
         e->setAttribute ("index", s);
         e->setAttribute ("name", slot.info.name);
         e->setAttribute ("path", slot.info.path);
+        {
+            const juce::File pf (slot.info.path);
+            if (juce::File::isAbsolutePath (slot.info.path) && pf.existsAsFile()) e->setAttribute ("size", juce::String (pf.getSize()));
+        }
         e->setAttribute ("bits", slot.info.bits);
         e->setAttribute ("float", slot.info.isFloat ? 1 : 0);
         e->setAttribute ("lengthMs", slot.info.lengthMs);
@@ -778,6 +837,12 @@ void ImpulseProcessor::applyStateXml (const juce::XmlElement& xml)
         const juce::String path = e->getStringAttribute ("path");
         if (path.isNotEmpty() && juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile() && loadIR (s, juce::File (path)))
             continue;
+        // autre ordinateur ou fichier deplace : IR installee par Session ou de meme nom dans la bibliotheque
+        {
+            const auto found = nhd::Relink::find (path, e->getStringAttribute ("name"),
+                                                  e->getStringAttribute ("size", "-1").getLargeIntValue(), irLibraryRoot());
+            if (found.existsAsFile() && loadIR (s, found)) continue;
+        }
         // fichier introuvable : copie enregistree
         const int ch = e->getIntAttribute ("channels", 0), ns = e->getIntAttribute ("samples", 0);
         const double rate = e->getDoubleAttribute ("rate", 0.0);
