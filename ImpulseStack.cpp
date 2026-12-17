@@ -23,13 +23,14 @@ namespace
         using RegisterFn = int (*) (const char*, void*);
         RegisterFn pluginRegister = nullptr;     // plugin_register de REAPER (garde pour se desinscrire)
 
-        ~Registry() { unpublish(); }
         void unpublish();
     };
 
     Registry& reg()
     {
-        static Registry r;   // detruit au dechargement du module : desinscription aupres de REAPER
+        // jamais detruit : au dechargement du module (fermeture de REAPER), appeler REAPER ou detruire des fenetres
+        // bloquait la fin du processus ; la table est retiree quand le dernier Impulse disparait (voir stackUnregister)
+        static Registry& r = *new Registry();
         return r;
     }
 
@@ -130,6 +131,7 @@ void ImpulseProcessor::stackUnregister()
     }
     r.instances.erase (stackId);
     stackId = 0;
+    if (r.instances.empty()) r.unpublish();   // plus aucun Impulse : la table C est retiree de REAPER pendant qu'il tourne encore
 }
 
 void ImpulseProcessor::setIHostApplication (Steinberg::FUnknown* app)

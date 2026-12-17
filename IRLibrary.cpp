@@ -78,9 +78,18 @@ void CaptureLibrary::setLastFolder (const juce::File& dir)
     saveLists();
 }
 
+void CaptureLibrary::ensureScanned()
+{
+    if (scanning.load()) return;
+    bool empty;
+    { const juce::ScopedLock sl (lock); empty = entries.isEmpty(); }
+    if (! scanStarted.load() || (empty && getRoot().isDirectory())) rescan();
+}
+
 void CaptureLibrary::rescan()
 {
     stopThread (4000);
+    scanStarted = true;
     if (getRoot().isDirectory())
     {
         scanning = true;
@@ -176,6 +185,21 @@ void CaptureLibrary::run()
     scanCount = 0;
     loadCache();
     const auto dir = getRoot();
+    // affichage immediat : tant que la liste est vide, on montre les IR du cache qui sont sous le dossier racine
+    // (le parcours ci-dessous corrige ensuite les fichiers ajoutes, deplaces ou supprimes)
+    {
+        bool empty;
+        { const juce::ScopedLock sl (lock); empty = entries.isEmpty(); }
+        if (empty && cache.size() > 0)
+        {
+            juce::Array<CaptureMeta> cached;
+            for (juce::HashMap<juce::String, CaptureMeta>::Iterator it (cache); it.next();)
+                if (juce::File (it.getValue().path).isAChildOf (dir)) cached.add (it.getValue());
+            std::sort (cached.begin(), cached.end(), [] (const CaptureMeta& a, const CaptureMeta& b)
+                       { return a.path.compareNatural (b.path) < 0; });
+            if (! cached.isEmpty()) { { const juce::ScopedLock sl (lock); entries = cached; } version++; }
+        }
+    }
     juce::Array<CaptureMeta> found;
     int sinceUpdate = 0;
     for (const auto& entry : juce::RangedDirectoryIterator (dir, true, "*.wav;*.aif;*.aiff;*.flac", juce::File::findFiles))
@@ -191,8 +215,8 @@ void CaptureLibrary::run()
         if (++sinceUpdate >= 200)
         {
             sinceUpdate = 0;
-            { const juce::ScopedLock sl (lock); entries = found; }
-            version++;
+            const juce::ScopedLock sl (lock);
+            if (found.size() >= entries.size()) { entries = found; version++; }   // ne pas remplacer le cache affiche par une liste partielle
         }
     }
     std::sort (found.begin(), found.end(), [] (const CaptureMeta& a, const CaptureMeta& b)

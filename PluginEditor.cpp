@@ -41,7 +41,7 @@ namespace
             bold   = juce::Typeface::createSystemTypefaceFor (BinaryData::InterBold_otf,     BinaryData::InterBold_otfSize);
             medium = juce::Typeface::createSystemTypefaceFor (BinaryData::InterMedium_otf,   BinaryData::InterMedium_otfSize);
         }
-        static const Fonts& get() { static Fonts f; return f; }
+        static const Fonts& get() { static const Fonts& f = *new Fonts(); return f; }   // jamais detruit (voir plus bas)
     };
     juce::Font fSemi (float h)   { return juce::Font (juce::FontOptions (Fonts::get().semi).withHeight (h)); }
     juce::Font fBold (float h)   { return juce::Font (juce::FontOptions (Fonts::get().bold).withHeight (h)); }
@@ -564,7 +564,7 @@ static juce::LookAndFeel* menuLookFor (juce::Component* c)
 {
     if (c != nullptr)
         if (auto* ed = c->findParentComponentOfClass<ImpulseEditor>()) return ed->getMenuLook();
-    static MenuStyle::MenuLnf fallback;      // bibliotheque flottante (hors de la fenetre du plugin)
+    static auto& fallback = *new MenuStyle::MenuLnf();   // bibliotheque flottante ; jamais detruit (fermeture de REAPER)
     return &fallback;
 }
 
@@ -573,10 +573,11 @@ struct LibHost
 {
     explicit LibHost (ImpulseProcessor& p) : ip (p), library (*lib)
     {
-        static bool scanned = false;                 // une seule analyse du dossier par session (commune aux fenetres)
+        // la bibliotheque est commune a toutes les fenetres et recreee quand elles sont toutes fermees :
+        // l'etat « deja analyse » vit dans la bibliotheque elle-meme (plus de drapeau statique)
         const auto dir = ImpulseSettings::irFolder (JucePlugin_Name);
-        if (dir.isDirectory() && dir != library.getRoot()) { library.setRoot (dir); scanned = true; }
-        else if (! scanned) { library.rescan(); scanned = true; }
+        if (dir.isDirectory() && dir != library.getRoot()) library.setRoot (dir);
+        else library.ensureScanned();
     }
     struct SlotView { CaptureMeta meta; };
     SlotView getSlotInfo (int s) const { SlotView v; v.meta.path = ip.getInfo (s).path; return v; }
@@ -1166,6 +1167,7 @@ private:
     {
         auto* aw = new juce::AlertWindow ("Save preset", "Preset name (IRs are saved inside the preset):", juce::MessageBoxIconType::NoIcon);
         aw->addTextEditor ("name", proc.getPresetName().isNotEmpty() ? proc.getPresetName() : juce::String ("My preset"));
+        if (auto* te = aw->getTextEditor ("name")) te->setLookAndFeel (menuLookFor (this));   // clic droit : menu standard du plugin
         aw->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
         aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
         juce::Component::SafePointer<ImpulseContent> sp (this);
@@ -1313,6 +1315,7 @@ private:
 // ============================================================================ editeur
 ImpulseEditor::ImpulseEditor (ImpulseProcessor& p) : AudioProcessorEditor (&p), proc (p)
 {
+    MenuStyle::TextField::lookFor = [] (juce::Component* c) { return menuLookFor (c); };   // clic droit des champs de texte = menu standard
     setOpaque (true);
     menuLook = std::make_unique<MenuStyle::MenuLnf>();
     setLookAndFeel (menuLook.get());               // menus clic droit au design d'Octopus (les menus visent l'editeur)

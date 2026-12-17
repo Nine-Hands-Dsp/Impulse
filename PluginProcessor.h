@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include <atomic>
 #include <vector>
+#include "IRLibrary.h"
 
 // ============================================================================
 // IMPULSE (NINE HANDS | DSP) : chargeur de reponses impulsionnelles (IR) double A / B
@@ -119,6 +120,8 @@ public:
     std::atomic<int> uiScaleIdx { -1 };    // -1 = taille par defaut choisie, 0..2 = 60 / 75 / 100 %
 
 private:
+    // bibliotheque d'IR gardee en vie tant que le plugin est charge (sinon detruite a la fermeture de la fenetre)
+    juce::SharedResourcePointer<CaptureLibrary> irLibraryKeepAlive;
     std::unique_ptr<NhdReaperHost> reaperHost;   // REAPER (mode stack)
     int stackId = 0;
     void stackRegister();
