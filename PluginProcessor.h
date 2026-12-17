@@ -4,6 +4,7 @@
 #include <atomic>
 #include <vector>
 #include "IRLibrary.h"
+#include "thirdparty/tone3000/IrTail.h"
 
 // ============================================================================
 // IMPULSE (NINE HANDS | DSP) : chargeur de reponses impulsionnelles (IR) double A / B
@@ -156,7 +157,12 @@ private:
 
     // ---- convolution
     juce::dsp::ConvolutionMessageQueue convQueue { 64 };
-    std::unique_ptr<juce::dsp::Convolution> conv[numSlots];
+    std::unique_ptr<juce::dsp::Convolution> conv[numSlots];            // tete de l'IR (1024 premiers echantillons)
+    // queue des IR longues (au-dela de 1024 echantillons) : convoluee sur son propre thread (IrTail, TONE3000)
+    std::unique_ptr<IrTail> irTail[numSlots];
+    juce::dsp::Convolution* tailConv[numSlots] {};                    // moteur de la queue (possede par irTail)
+    std::atomic<bool> tailOn[numSlots];                               // la queue de l'IR chargee existe
+    bool tailWasOn[numSlots] {};                                      // thread audio : detection de l'activation
     Slot slots[numSlots];
     juce::CriticalSection slotLock;          // thread de messages / chargement / prepareToPlay (jamais l'audio)
     std::atomic<bool> hasIR[numSlots];

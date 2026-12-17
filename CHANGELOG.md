@@ -1,5 +1,12 @@
 # Impulse - historique des modifications
 
+## 1.7.4 (17 dec. 2026)
+- Reverbes longues sans craquement aux petites tailles de tampon (repris du plugin TONE3000 0.0.14) : une IR de plus de 1024 echantillons est coupee en deux. La tete est convoluee comme avant, la queue sur son propre thread, puis rajoutee exactement 1024 echantillons plus tard (meme resultat, sans latence ajoutee). Le thread audio finit lui-meme ce que le thread n'a pas eu le temps de faire : le son ne depend jamais du minutage. Gros blocs et rendu hors temps reel : tout est calcule directement.
+- Fusion de la version GitHub (1.7.1, 19 nov. : IR introuvable retrouvee via la table de Session ou le dossier d'IR) et de la version locale du NAS (1.7.1 a 1.7.3, 30 nov. : bibliotheque d'IR affichee des l'ouverture, menus des champs de texte, taille par defaut, fermeture de REAPER).
+
+## 1.7.1 (19 nov. 2026, GitHub)
+- IR introuvable a l'ouverture d'un projet : retrouvee via la table de Session ou le dossier d'IR.
+
 ## 1.7.3 (30 nov. 2026)
 - Fermeture de REAPER : Impulse ne bloque plus la fin du processus. Ses polices et menus ne sont plus liberes pendant le dechargement du plugin, et la liaison avec Ampire (mode stack) est retiree de REAPER quand le dernier Impulse disparait, plus pendant la fermeture.
 
