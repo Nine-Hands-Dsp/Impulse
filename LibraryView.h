@@ -256,6 +256,7 @@ public:
     void open (int slot)
     {
         targetSlot = slot;
+        proc.library.ensureScanned();          // jamais de bibliotheque vide a l'ouverture (plus besoin de « Refresh »)
         entries = proc.library.getEntries();
         drawnVersion = proc.library.getVersion();
         client->setRoot (proc.library.getRoot());
@@ -1704,7 +1705,7 @@ private:
 
     LibHost& proc;
     juce::SharedResourcePointer<t3k::Client> client;
-    juce::TextEditor search;
+    MenuStyle::TextField search;
     juce::Image backdrop;
     juce::Array<CaptureMeta> entries, rows;
     juce::HashMap<juce::String, CaptureMeta> metaCache;
@@ -1726,7 +1727,7 @@ private:
     juce::uint32 hoverSince = 0;
     bool tipShown = false;
     juce::String dlgError;
-    juce::TextEditor nameEd;
+    MenuStyle::TextField nameEd;
     juce::Array<t3k::Tone> tones;
     Hit hover;
     juce::uint32 drawnVersion = 0, drawnLibVersion = 0, drawnSelect = 0;

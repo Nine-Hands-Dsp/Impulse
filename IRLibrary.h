@@ -22,6 +22,10 @@ public:
     void setLastFolder (const juce::File& dir);      // dernier dossier ouvert (memorise aussi)
     void rescan();
     bool isScanning() const { return scanning.load(); }
+    // vrai des qu'une analyse a ete lancee sur CETTE bibliotheque (elle est recreee quand toutes les fenetres sont fermees)
+    bool wasScanned() const { return scanStarted.load(); }
+    // relance l'analyse si la bibliotheque n'a encore rien lu (ouverture de la fenetre, nouvelle instance)
+    void ensureScanned();
     int  scannedCount() const { return scanCount.load(); }
 
     juce::Array<CaptureMeta> getEntries() const;     // copie (thread de messages)
@@ -48,5 +52,6 @@ private:
     juce::StringArray favourites, recents;
     std::atomic<bool> scanning { false };
     std::atomic<int> scanCount { 0 };
+    std::atomic<bool> scanStarted { false };
     std::atomic<juce::uint32> version { 1 };
 };
