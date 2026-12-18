@@ -1,5 +1,8 @@
 # Impulse - historique des modifications
 
+## 1.7.6 (18 dec. 2026)
+- Bibliotheque (onglet Library) : largeur des colonnes reglable en tirant les deux separateurs verticaux (curseur systeme gauche-droite, trait d'accent fin au survol et pendant le glissement, rien d'autre de dessine). La colonne des IR prend la place qui reste (420 au moins), chaque colonne garde 170 au moins. Double-clic sur un separateur : largeurs d'origine. Largeurs retenues pour toutes les fenetres.
+
 ## 1.7.5 (18 dec. 2026)
 - TONE3000 : ecoute avant chargement sur les tuiles d'IR (bouton lecture en haut a droite) : l'IR joue a la place du votre ; bandeau « Listening » avec KEEP (synchronise le tone et charge l'IR ecoute depuis le dossier d'IR) et STOP (l'IR d'avant revient). Fermer la bibliotheque arrete l'ecoute. Les IR ecoutes ne vont pas dans les recents.
 - Tuiles TONE3000 : le texte ne deborde plus jamais de la tuile (titre, auteur, contenu limites a la tuile, quelle que soit la taille de la fenetre).
