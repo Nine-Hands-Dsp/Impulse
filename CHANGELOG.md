@@ -1,5 +1,8 @@
 # Impulse - historique des modifications
 
+## 1.7.7 (20 déc. 2026)
+- Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
+
 ## 1.7.6 (18 dec. 2026)
 - Bibliotheque (onglet Library) : largeur des colonnes reglable en tirant les deux separateurs verticaux (curseur systeme gauche-droite, trait d'accent fin au survol et pendant le glissement, rien d'autre de dessine). La colonne des IR prend la place qui reste (420 au moins), chaque colonne garde 170 au moins. Double-clic sur un separateur : largeurs d'origine. Largeurs retenues pour toutes les fenetres.
 
