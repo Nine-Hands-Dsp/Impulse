@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(WigaImpulse VERSION 1.7.6)
+project(WigaImpulse VERSION 1.7.7)
 
 option(IMPULSE_TOOLS "Build the Linux render / test tools" OFF)
 
@@ -54,7 +54,7 @@ else()
 endif()
 
 juce_add_plugin(Impulse
-  COMPANY_NAME "NINE HANDS | DSP"
+  COMPANY_NAME "Nine Hands DSP"
   PLUGIN_MANUFACTURER_CODE Wiga
   PLUGIN_CODE WgIr
   FORMATS ${IMPULSE_FORMATS}
