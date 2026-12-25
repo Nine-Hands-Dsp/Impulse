@@ -143,7 +143,7 @@ public:
     juce::String learnAssignText (int i) const;
 
     std::atomic<juce::uint32> accentColour { 0xff4fc3f7 };   // couleur d'accent de l'interface (nuancier)
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
 
 private:
     // bibliotheque d'IR gardee en vie tant que le plugin est charge (sinon detruite a la fermeture de la fenetre)

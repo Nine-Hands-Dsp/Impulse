@@ -1102,14 +1102,12 @@ void ImpulseProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml->setAttribute ("snap", presetSnapshot);
     xml->setAttribute ("accent", juce::String::toHexString ((juce::int64) accentColour.load()));
     xml->setAttribute ("lastFolder", lastFolder.getFullPathName());
-    ownSize.save (*xml);
     copyXmlToBinary (*xml, dest);
 }
 
 void ImpulseProcessor::setStateInformation (const void* data, int size)
 {
     auto xml = getXmlFromBinary (data, size);
-    if (xml != nullptr) ownSize.load (*xml);
     if (xml == nullptr || ! xml->hasTagName ("IMPULSE")) return;
     applyStateXml (*xml);
     presetName = xml->getStringAttribute ("preset");
