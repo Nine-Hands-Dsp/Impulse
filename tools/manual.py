@@ -85,10 +85,17 @@ def content():
                      ["Colour...", "Nuancier (section 7)"],
                      ["IR folder", "Dossier des IR par défaut (et de la bibliothèque), commun à toutes les fenêtres d'Impulse : le bouton parcourir d'un slot vide s'ouvre dedans, et les flèches d'un slot vide le parcourent. Choose default IR folder..., Show default IR folder, ou No default folder (dernier dossier utilisé)."],
                      ["Normalize IRs", "Activé (par défaut) : chaque IR est ramenée au même niveau (énergie unité, méthode TONE3000, corrigée de la fréquence d'échantillonnage), -6 dB pour une IR de baffle pour que la sortie soit à peu près au niveau de l'entrée sur un signal d'ampli, sans pad pour une IR longue (reverb, &gt; 1 s). Désactivé : IR brute à -18 dB (loi NAM)."],
-                     ["Low cut", "Off, 40, 60, 80, 100, 120, 150 Hz (12 dB/oct, après le mélange)"],
-                     ["High cut", "Off, 12, 10, 8, 7, 6, 5 kHz (12 dB/oct)"],
+                     ["Auto Align A / B", "Activé sur les nouvelles instances : l'IR qui arrive en premier est retardée (au plus 3 ms, à une fraction d'échantillon près) pour que A et B arrivent ensemble, sans son creux. Le décalage s'affiche sous les infos de l'IR (« Aligned +0.48ms ») et dans le clic droit du slot. Les projets et presets d'avant la 1.8.0 gardent leur son tant qu'on ne l'active pas."],
+                     ["Minimum Phase", "Convertit les IR de baffle (jusqu'à 2 s) en phase minimale : plus de retard au début de l'IR, et des mélanges A / B sans creux de phase. Désactivé par défaut (IR telles qu'enregistrées)."],
+                     ["IR Length", "Full (par défaut), 500, 200, 100, 50 ou 20 ms, avec un fondu de fin : des IR plus courtes resserrent le grave et demandent moins de calcul."],
+                     ["Low Cut", "Off, 40, 60, 80, 100, 120, 150 Hz (après le mélange)"],
+                     ["High Cut", "Off, 12, 10, 8, 7, 6, 5 kHz"],
+                     ["Filter Slope", "Pente du Low Cut et du High Cut : 12 dB / octave (par défaut) ou 24 dB / octave, plus franc"],
+                     ["Stereo Spread", "Off, 25, 50, 75, 100 % : A part vers la gauche et B vers la droite (sortie stéréo, deux IR actives). Aussi automatisable dans REAPER."],
                      ["MIDI footswitches", "À accrochage (127 = on / 0 = off, par défaut) ou momentané (chaque appui inverse), pour Power, Mute et Phase (section 6)"]],
            [32, None]),
+          ("p", "<b>Export Blended IR...</b> (clic droit) écrit le mélange A + B tel que vous l'entendez (niveaux, MIX, phase, alignement, VARIPHI, filtres, Stereo Spread) dans un seul fichier .wav 48 kHz 24 bits, crête à -1 dBFS : à charger dans n'importe quel chargeur d'IR, dans un multi-effet ou dans un seul slot d'Impulse. OVERLOAD n'est pas inclus (ce n'est pas un filtre)."),
+          ("p", "<b>A et B en opposition de polarité</b> : quand les deux IR s'annulent (micros câblés à l'envers, IR exportée inversée), la ligne d'état l'annonce et le clic droit le rappelle : appuyez sur \u00d8 sur B."),
           ("p", "Coupe-bas et coupe-haut sont aussi des paramètres automatisables à plage continue (20 à 400 Hz, 2 à 20 kHz). Le silence de fin d'une IR est retiré automatiquement, mais son début est gardé pour que deux IR enregistrées ensemble restent alignées en phase.")]
     # 6. MIDI
     b += [("cond", 90), ("h1", "6. MIDI et pédales d'expression"),
@@ -125,7 +132,8 @@ def content():
     # 9. Tips
     b += [("h1", "9. Conseils d'utilisation"),
           ("bullets", ["<b>Chaîne dans Reaper</b> : guitare &gt; vos pédales NINE HANDS | DSP &gt; ampli (Ampire avec une capture NAM, Anode, préampli) &gt; <b>Impulse</b> &gt; reverb / delay. Un chargeur d'IR se place toujours après l'ampli.",
-                       "<b>Deux micros</b> : chargez le SM57 et le ruban (ou statique) du même pack dans A et B, MIX à 0, puis tournez VARIPHI lentement ; si le mélange sonne maigre, essayez \u00d8 sur B.",
+                       "<b>Deux micros</b> : chargez deux micros du même pack dans A et B, MIX à 0 : Auto Align A / B les cale automatiquement. Tournez ensuite VARIPHI lentement pour colorer le mélange ; si Impulse signale une opposition de polarité, appuyez sur \u00d8 sur B.",
+                       "<b>Un mélange pour une pédale ou un multi-effet</b> : réglez A, B, MIX et les filtres, puis Export Blended IR... : un seul fichier, le même son.",
                        "<b>7 cordes en G et basse</b> : laissez le coupe-bas sur Off ou 40 Hz pour garder le grave ; à 60-80 Hz il resserre une guitare accordée bas sans lui retirer son poids. Une IR 1x15 ou 8x10 dans un slot et une 4x12 dans l'autre font un bon mélange basse.",
                        "<b>Comparer des IR au même niveau</b> : gardez Normalize IRs activé, assignez IR A suivante / précédente à deux footswitchs et parcourez en jouant.",
                        "<b>OVERLOAD</b> s'utilise de préférence par petites touches sur sons clairs et crunch ; en high-gain il ajoute une sensation de haut-parleur qui sature."])]

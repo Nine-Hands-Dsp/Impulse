@@ -178,6 +178,16 @@ namespace
         g.drawLine (r.getX() + radius, r.getY() + 3.5f, r.getRight() - radius, r.getY() + 3.5f, 3.0f);
     }
 
+    // 2e ligne : traitements du moteur (phase minimale, longueur limitee, alignement automatique)
+    juce::String formatEngine (const IRInfo& i)
+    {
+        juce::StringArray t;
+        if (i.minPhase) t.add ("Min Phase");
+        if (i.limited) t.add ("Length " + juce::String ((int) std::lround (i.usedMs)) + "ms");
+        if (i.alignMs > 0.0005f) t.add ("Aligned +" + juce::String (i.alignMs, 2) + "ms");
+        return t.joinIntoString (" | ");
+    }
+
     juce::String formatInfo (const IRInfo& i)
     {
         juce::String s;
@@ -756,7 +766,9 @@ public:
 
             // forme d'onde
             const auto wr = rWaveIn[s];
-            if (inf.loaded && ! inf.peakMax.empty())
+            if (inf.loaded && proc.freqView.load() && ! respMix.empty())
+                drawResponse (g, s, wr);
+            else if (inf.loaded && ! inf.peakMax.empty())
             {
                 const bool muted = slot[s].mute->norm() > 0.5f;
                 g.saveState();
@@ -788,8 +800,87 @@ public:
                 g.setColour (col::info);
                 g.setFont (fMedium (42.0f));
                 g.drawText (formatInfo (inf), juce::Rectangle<float> (wr.getX() + 20, wr.getY() + 22, wr.getWidth() - 42, 56), juce::Justification::centredRight, true);
+                const auto eng = formatEngine (inf);
+                if (eng.isNotEmpty())
+                {
+                    juce::Graphics::ScopedSaveState ss (g);   // anti-scintillement : l'opacite ne passe pas aux images dessinees apres
+                    g.setColour (col::accent.withAlpha (0.85f));
+                    g.drawText (eng, juce::Rectangle<float> (wr.getX() + 20, wr.getY() + 72, wr.getWidth() - 42, 50), juce::Justification::centredRight, true);
+                }
             }
             if (dropHover == s) { g.setColour (col::accent.withAlpha (0.6f)); g.drawRoundedRectangle (rWave[s].reduced (5.0f), 18.0f, 5.0f); }
+        }
+    }
+
+    // reponse en frequence d'un slot : son IR (couleur d'accent), l'autre IR (en retrait) et le melange (blanc)
+    void drawResponse (juce::Graphics& g, int s, juce::Rectangle<float> wr)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (wr.toNearestInt());
+        const auto& mine = s == 0 ? respA : respB;
+        const auto& other = s == 0 ? respB : respA;
+        const int P = ImpulseProcessor::numRespPoints;
+        float top = -200.0f;
+        for (const std::vector<float>* v : { &mine, (const std::vector<float>*) &respMix })
+            for (int i = 0; i < (int) v->size(); ++i)
+                if (ImpulseProcessor::respFreq (i) >= 60.0f && ImpulseProcessor::respFreq (i) <= 12000.0f) top = juce::jmax (top, (*v)[(size_t) i]);
+        top = std::ceil ((top + 4.0f) / 6.0f) * 6.0f;
+        const float span = 42.0f;                                   // 42 dB affiches
+        const auto plot = wr.reduced (24.0f, 30.0f).withTrimmedTop (70.0f).withTrimmedBottom (40.0f);
+        auto xOf = [&] (int i) { return plot.getX() + plot.getWidth() * (float) i / (float) (P - 1); };
+        auto yOf = [&] (float db) { return plot.getY() + plot.getHeight() * juce::jlimit (0.0f, 1.0f, (top - db) / span); };
+        // reperes de frequence
+        g.setFont (fMedium (34.0f));
+        for (float f : { 100.0f, 1000.0f, 10000.0f })
+        {
+            const float x = plot.getX() + plot.getWidth() * std::log (f / 20.0f) / std::log (1000.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.06f));
+            g.fillRect (x - 1.5f, plot.getY(), 3.0f, plot.getHeight());
+            g.setColour (col::info.withAlpha (0.7f));
+            g.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + "k" : juce::String ((int) f), juce::Rectangle<float> (x - 60, plot.getBottom() + 4, 120, 40), juce::Justification::centred);
+        }
+        auto curve = [&] (const std::vector<float>& v)
+        {
+            juce::Path p;
+            for (int i = 0; i < (int) v.size(); ++i)
+                if (i == 0) p.startNewSubPath (xOf (i), yOf (v[0])); else p.lineTo (xOf (i), yOf (v[(size_t) i]));
+            return p;
+        };
+        const bool muted = slot[s].mute->norm() > 0.5f;
+        if (! other.empty())
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.16f));
+            g.strokePath (curve (other), juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        if (! mine.empty())
+        {
+            const auto pm = curve (mine);
+            g.setColour (col::accent.withAlpha (muted ? 0.1f : 0.25f));
+            g.strokePath (pm, juce::PathStrokeType (12.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (col::accent.withAlpha (muted ? 0.3f : 1.0f));
+            g.strokePath (pm, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        if (! respA.empty() && ! respB.empty())
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.strokePath (curve (respMix), juce::PathStrokeType (3.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        g.setColour (col::info);
+        g.setFont (fMedium (42.0f));
+        const auto& inf = info[s];
+        g.drawText (formatInfo (inf), juce::Rectangle<float> (wr.getX() + 20, wr.getY() + 22, wr.getWidth() - 42, 56), juce::Justification::centredRight, true);
+        const auto eng = formatEngine (inf);
+        if (eng.isNotEmpty())
+        {
+            g.setColour (col::accent.withAlpha (0.85f));
+            g.drawText (eng, juce::Rectangle<float> (wr.getX() + 20, wr.getY() + 72, wr.getWidth() - 42, 50), juce::Justification::centredRight, true);
+        }
+        if (! respA.empty() && ! respB.empty())
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (wr.getX() + 28, wr.getY() + 46, 34, 7), 3.5f);
+            g.setColour (col::info);
+            g.drawText ("A + B", juce::Rectangle<float> (wr.getX() + 74, wr.getY() + 22, 200, 56), juce::Justification::centredLeft, false);
         }
     }
 
@@ -847,6 +938,10 @@ public:
         }
         for (int s = 0; s < 2; ++s)
             if (rName.translated (s * kCardDx, 0).contains (p)) { openLibrary (s); return; }
+        // clic dans un ecran : forme d'onde <-> reponse en frequence (apercu, active apres validation du design)
+        if (kFreqViewEnabled)
+            for (int s = 0; s < 2; ++s)
+                if (rWaveIn[s].contains (p)) { proc.freqView = ! proc.freqView.load(); respKey.clear(); for (int k = 0; k < 2; ++k) askRepaint (toInt (rWave[k])); return; }
     }
 
     // bibliotheque d'IR : meme fenetre que la bibliotheque de captures d'Ampire (verre fume, Library + TONE3000)
@@ -974,21 +1069,52 @@ public:
             m.addItem (304, "Clear", inf.loaded);
             if (inf.loaded)
                 m.addItem (306, "Gain applied: " + juce::String (inf.normDb, 1) + " dB" + (inf.isLong ? "  (long IR / reverb)" : "  (cab IR)"), false);
+            if (inf.loaded && proc.getAutoAlign() && proc.getInfo (1 - slot).loaded)
+            {
+                const auto other = proc.getInfo (1 - slot);
+                const float shift = inf.alignMs > 0.0005f ? inf.alignMs : -other.alignMs;
+                m.addItem (307, "Auto Align: " + (std::abs (shift) < 0.0005f ? juce::String ("already in time")
+                                                  : (shift > 0 ? "+" : "") + juce::String (shift, 2) + " ms")
+                                + "  (match " + juce::String ((int) std::lround (std::abs (proc.getAlignQuality()) * 100.0f)) + " %)", false);
+            }
+            if (inf.loaded && proc.polarityOpposed())
+            {
+                m.addItem (308, juce::CharPointer_UTF8 ("A and B are out of polarity: press \xc3\x98 on B"), false);
+            }
             m.addSeparator();
         }
 
         auto& ap = proc.apvts;
         const bool norm = ap.getRawParameterValue ("normalize")->load() > 0.5f;
         const float low = ap.getRawParameterValue ("lowcut")->load(), high = ap.getRawParameterValue ("highcut")->load();
-        juce::PopupMenu settings, lowM, highM;
+        juce::PopupMenu settings, lowM, highM, lenM, slopeM, spreadM;
         settings.addSectionHeader ("Engine");
-        settings.addItem (1, "Normalize IRs (TONE3000 law)", true, norm);
+        settings.addItem (1, "Normalize IRs (TONE3000 Law)", true, norm);
+        settings.addItem (3001, "Auto Align A / B", true, proc.getAutoAlign());
+        settings.addItem (3002, "Minimum Phase", true, proc.getMinPhase());
+        {
+            const int len = proc.getLengthMs();
+            for (int i = 0; i < 6; ++i)
+                lenM.addItem (3010 + i, kLens[i] == 0 ? juce::String ("Full") : juce::String (kLens[i]) + " ms", true, len == kLens[i]);
+            settings.addSubMenu ("IR Length" + juce::String (len > 0 ? "  (" + juce::String (len) + " ms)" : ""), lenM);
+        }
         settings.addSeparator();
         for (int i = 0; i < 7; ++i) lowM.addItem (10 + i, i == 0 ? juce::String ("Off") : juce::String (kLows[i]) + " Hz", true, std::abs (low - (float) kLows[i]) < 1.0f);
         for (int i = 0; i < 7; ++i) highM.addItem (20 + i, i == 0 ? juce::String ("Off") : juce::String (kHighs[i] / 1000.0, 1).replace (".0", "") + " kHz", true, std::abs (high - (float) kHighs[i]) < 10.0f);
-        settings.addSubMenu ("Low cut", lowM);
-        settings.addSubMenu ("High cut", highM);
+        settings.addSubMenu ("Low Cut", lowM);
+        settings.addSubMenu ("High Cut", highM);
+        slopeM.addItem (3020, "12 dB / Octave", true, proc.getCutSlope() < 24);
+        slopeM.addItem (3021, "24 dB / Octave", true, proc.getCutSlope() >= 24);
+        settings.addSubMenu ("Filter Slope", slopeM);
+        settings.addSeparator();
+        {
+            const float sp = ap.getRawParameterValue ("spread")->load();
+            for (int i = 0; i < 5; ++i)
+                spreadM.addItem (3030 + i, i == 0 ? juce::String ("Off") : juce::String (i * 25) + " %", true, std::abs (sp - (float) (i * 25)) < 0.5f);
+            settings.addSubMenu ("Stereo Spread" + juce::String (sp > 0.5f ? "  (" + juce::String ((int) std::lround (sp)) + " %)" : ""), spreadM);
+        }
         m.addSubMenu ("Settings", settings);
+        NineHandsMenu::addItem (m, 3040, "Export Blended IR...", NineHandsMenu::icoSave, proc.getInfo (0).loaded || proc.getInfo (1).loaded);
         m.addSeparator();
 
         juce::PopupMenu midi;
@@ -1044,6 +1170,12 @@ public:
             else if (r == 1) set ("normalize", p.apvts.getRawParameterValue ("normalize")->load() > 0.5f ? 0.0f : 1.0f);
             else if (r >= 10 && r < 17) set ("lowcut", (float) kLows[r - 10]);
             else if (r >= 20 && r < 27) set ("highcut", (float) kHighs[r - 20]);
+            else if (r == 3001) { p.setAutoAlign (! p.getAutoAlign()); c.showStatus (juce::String ("AUTO ALIGN ") + (p.getAutoAlign() ? "ON" : "OFF")); }
+            else if (r == 3002) { p.setMinPhase (! p.getMinPhase()); c.showStatus (juce::String ("MINIMUM PHASE ") + (p.getMinPhase() ? "ON" : "OFF")); }
+            else if (r >= 3010 && r < 3016) { p.setLengthMs (kLens[r - 3010]); c.showStatus (kLens[r - 3010] == 0 ? juce::String ("IR LENGTH   Full") : "IR LENGTH   " + juce::String (kLens[r - 3010]) + " ms"); }
+            else if (r == 3020 || r == 3021) { p.setCutSlope (r == 3021 ? 24 : 12); c.showStatus (r == 3021 ? "FILTER SLOPE   24 dB / Oct" : "FILTER SLOPE   12 dB / Oct"); }
+            else if (r >= 3030 && r < 3035) { set ("spread", (float) ((r - 3030) * 25)); c.showStatus ("STEREO SPREAD   " + juce::String ((r - 3030) * 25) + " %"); }
+            else if (r == 3040) c.exportBlend();
             else if (r == 40) { if (auto* ed = c.findParentComponentOfClass<ImpulseEditor>()) ed->chooseIRFolder(); }
             else if (r == 41) ImpulseSettings::irFolder (JucePlugin_Name).revealToUser();
             else if (r == 42) ImpulseSettings::setIrFolder (JucePlugin_Name, juce::File());
@@ -1053,6 +1185,8 @@ public:
 
 private:
     static constexpr int kLows[7]  = { 20, 40, 60, 80, 100, 120, 150 };
+    static constexpr int kLens[6]  = { 0, 500, 200, 100, 50, 20 };
+    static constexpr bool kFreqViewEnabled = false;   // ecran de reponse en frequence : en attente de validation du design
     static constexpr int kHighs[7] = { 20000, 12000, 10000, 8000, 7000, 6000, 5000 };
 
     // ---------------------------------------------------------------- presets (menu du haut, disquette, menu clic droit)
@@ -1136,6 +1270,29 @@ private:
                          [sp] (int r) { if (sp != nullptr) sp->handlePresetChoice (r, {}); });
     }
 
+    void exportBlend()
+    {
+        const auto a = proc.getInfo (0), b = proc.getInfo (1);
+        juce::String nm;
+        if (a.loaded) nm << juce::File::createFileWithoutCheckingPath (a.name).getFileNameWithoutExtension();
+        if (a.loaded && b.loaded) nm << " + ";
+        if (b.loaded) nm << juce::File::createFileWithoutCheckingPath (b.name).getFileNameWithoutExtension();
+        const auto folder = proc.startFolder (a.loaded ? 0 : 1);
+        chooser = std::make_unique<juce::FileChooser> ("Export blended IR", folder.getChildFile (juce::File::createLegalFileName (nm + " (blend).wav")), "*.wav");
+        juce::Component::SafePointer<ImpulseContent> sp (this);
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [sp] (const juce::FileChooser& fc)
+                              {
+                                  if (sp == nullptr) return;
+                                  auto f = fc.getResult();
+                                  if (f == juce::File()) return;
+                                  if (! f.hasFileExtension ("wav")) f = f.withFileExtension ("wav");
+                                  juce::String err;
+                                  if (sp->proc.exportBlend (f, err)) sp->showStatus ("IR EXPORTED   " + f.getFileName());
+                                  else sp->showStatus (err);
+                              });
+    }
+
     void exportPreset()
     {
         const auto name = proc.getPresetName().isNotEmpty() ? proc.getPresetName() : juce::String ("Impulse preset");
@@ -1191,6 +1348,9 @@ private:
 
     // ---------------------------------------------------------------- etat / timer
 public:
+    bool polarityShown = false;
+    std::vector<float> respA, respB, respMix;     // reponses en frequence affichees
+    juce::String respKey;
     void showStatus (const juce::String& s) { statusMsg = s; statusUntil = juce::Time::getMillisecondCounter() + 1500; askRepaint (toInt (rStatus)); }
 private:
     juce::String statusText() const
@@ -1267,6 +1427,44 @@ private:
             refreshInfos();
             for (int s = 0; s < 2; ++s) { askRepaint (toInt (rCard[s])); askRepaint (toInt (rWave[s])); askRepaint (toInt (rName.translated (s * kCardDx, 0))); }   // le nom est au-dessus de la carte (v005)
             askRepaint (toInt (rPreset));
+        }
+        // reponse en frequence : recalculee quand un reglage qui la change bouge
+        if (proc.freqView.load())
+        {
+            juce::String key;
+            for (auto* id : { "mix", "gainA", "gainB", "muteA", "muteB", "phaseA", "phaseB", "variphi", "lowcut", "highcut" })
+                key << juce::String (proc.apvts.getRawParameterValue (id)->load(), 3) << ';';
+            key << (int) proc.getInfoVersion() << ';' << proc.getCutSlope();
+            if (key != respKey)
+            {
+                respKey = key;
+                proc.getResponses (respA, respB, respMix);
+                // lissage au 1/6 d'octave (en puissance) : courbe lisible, comme les analyseurs de studio
+                for (auto* v : { &respA, &respB, &respMix })
+                {
+                    if (v->empty()) continue;
+                    std::vector<float> t (v->size());
+                    for (int i = 0; i < (int) v->size(); ++i)
+                    {
+                        double e = 0, w = 0;
+                        for (int k = -2; k <= 2; ++k)
+                        {
+                            const int j = juce::jlimit (0, (int) v->size() - 1, i + k);
+                            const double wk = k == 0 ? 1.0 : (std::abs (k) == 1 ? 0.75 : 0.35);
+                            e += wk * std::pow (10.0, (*v)[(size_t) j] / 10.0); w += wk;
+                        }
+                        t[(size_t) i] = (float) (10.0 * std::log10 (e / w + 1e-24));
+                    }
+                    *v = std::move (t);
+                }
+                for (int s = 0; s < 2; ++s) askRepaint (toInt (rWave[s]));
+            }
+        }
+        // A et B en opposition de polarite (ils s'annulent) : prevenir une fois
+        {
+            const bool opp = proc.polarityOpposed();
+            if (opp && ! polarityShown) { statusMsg = juce::CharPointer_UTF8 ("A / B OUT OF POLARITY   PRESS \xc3\x98 ON B"); statusUntil = now + 4000; askRepaint (toInt (rStatus)); }
+            polarityShown = opp;
         }
         for (int s = 0; s < 2; ++s)
             if (errUntil[s] != 0 && now > errUntil[s]) { errUntil[s] = 0; askRepaint (toInt (rName.translated (s * kCardDx, 0))); }

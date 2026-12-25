@@ -6,7 +6,8 @@ target_sources(ImpulseTool PRIVATE
   ../PluginEditor.cpp
   ../ImpulseStack.cpp
   ../IRLibrary.cpp
-  ../Tone3000.cpp)
+  ../Tone3000.cpp
+  ../WindowMinSize.cpp)
 target_include_directories(ImpulseTool PRIVATE .. ${JUCE_SOURCE_DIR}/modules/juce_audio_processors_headless/format_types/VST3_SDK)
 target_compile_features(ImpulseTool PRIVATE cxx_std_17)
 target_compile_definitions(ImpulseTool PRIVATE

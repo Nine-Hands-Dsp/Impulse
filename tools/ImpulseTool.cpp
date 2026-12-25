@@ -68,6 +68,7 @@ int main (int argc, char** argv)
         if (arg (8).isNotEmpty()) setP (proc, "variphi", arg (8).getFloatValue());
         if (arg (9).isNotEmpty()) setP (proc, "gainB", ImpulseProcessor::faderDbToPos (arg (9).getFloatValue()));
         proc.prepareToPlay (48000.0, 256);
+        if (arg (12) == "freq") proc.freqView = true;   // apercu : reponse en frequence dans les ecrans
         if (arg (12) == "states") { setP (proc, "muteA", 1.0f); setP (proc, "phaseB", 1.0f); setP (proc, "active", 0.0f); }   // etats allumes / eteints
         if (arg (10).isNotEmpty()) proc.accentColour = 0xff000000u | (juce::uint32) arg (10).getHexValue64();
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
@@ -248,6 +249,90 @@ int main (int argc, char** argv)
         std::printf ("after deleting B: findOnTrack(B)=%d\n", api->findOnTrack (&trackB));
         return 0;
     }
+    // ImpulseTool dsptest <irA> <irB> <long ir> <export.wav> : alignement, phase minimale, longueur, pente, spread, export
+    if (mode == "dsptest")
+    {
+        const double rate = 48000.0; const int block = 128;
+        auto measure = [&] (ImpulseProcessor& p, int len) -> juce::AudioBuffer<float>
+        {
+            p.setPlayConfigDetails (2, 2, rate, block);
+            p.prepareToPlay (rate, block);
+            juce::Thread::sleep (400);
+            juce::MidiBuffer midi;
+            juce::AudioBuffer<float> warm (2, block);
+            for (int i = 0; i < 60; ++i) { warm.clear(); p.processBlock (warm, midi); juce::Thread::sleep (3); }
+            juce::AudioBuffer<float> out (2, len); out.clear();
+            out.setSample (0, 0, 1.0f); out.setSample (1, 0, 1.0f);
+            for (int pos = 0; pos < len; pos += block) { juce::AudioBuffer<float> b (out.getArrayOfWritePointers(), 2, pos, juce::jmin (block, len - pos)); p.processBlock (b, midi); }
+            return out;
+        };
+        auto bandDb = [&] (const juce::AudioBuffer<float>& b, int ch, double f0, double f1)
+        {
+            // energie dans une bande (DFT directe sur 4096 points)
+            const int N = juce::jmin (4096, b.getNumSamples());
+            double e = 0; int cnt = 0;
+            for (double f = f0; f <= f1; f *= 1.05)
+            {
+                double re = 0, im = 0;
+                for (int i = 0; i < N; ++i) { const double w = juce::MathConstants<double>::twoPi * f * i / rate; re += b.getSample (ch, i) * std::cos (w); im -= b.getSample (ch, i) * std::sin (w); }
+                e += re * re + im * im; ++cnt;
+            }
+            return 10.0 * std::log10 (e / cnt + 1e-30);
+        };
+        ImpulseProcessor p;
+        p.loadIR (0, juce::File (arg (2))); p.loadIR (1, juce::File (arg (3)));
+        setP (p, "phaseB", 1.0f);       // B enregistre en phase inversee : on le remet a l'endroit
+        p.setAutoAlign (false);
+        auto off = measure (p, 4096);
+        p.setAutoAlign (true);
+        auto on = measure (p, 4096);
+        {
+            juce::WavAudioFormat wav; juce::File of ("/tmp/irs/measured_on.wav"); of.deleteFile();
+            std::unique_ptr<juce::OutputStream> os (of.createOutputStream());
+            auto w = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (32).withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+            w->writeFromAudioSampleBuffer (on, 0, on.getNumSamples());
+        }
+        const auto ia = p.getInfo (0), ib = p.getInfo (1);
+        std::printf ("align: A +%.3f ms, B +%.3f ms, match %.2f\n", ia.alignMs, ib.alignMs, p.getAlignQuality());
+        for (auto band : { std::pair<double,double> { 100, 400 }, { 400, 1500 }, { 1500, 5000 } })
+            std::printf ("band %5.0f-%5.0f Hz : align off %.2f dB, on %.2f dB\n", band.first, band.second, bandDb (off, 0, band.first, band.second), bandDb (on, 0, band.first, band.second));
+        // export du melange : relu et compare a la reponse mesuree
+        juce::String err;
+        const bool ok = p.exportBlend (juce::File (arg (5)), err);
+        std::printf ("export: %d %s\n", (int) ok, err.toRawUTF8());
+        // phase minimale : crete au debut
+        p.setMinPhase (true);
+        auto mp = measure (p, 4096);
+        int pk = 0; for (int i = 0; i < 4096; ++i) if (std::abs (mp.getSample (0, i)) > std::abs (mp.getSample (0, pk))) pk = i;
+        std::printf ("min phase: peak at sample %d, A min=%d\n", pk, (int) p.getInfo (0).minPhase);
+        p.setMinPhase (false);
+        // spread
+        setP (p, "spread", 100.0f);
+        auto sp = measure (p, 4096);
+        double dl = 0; for (int i = 0; i < 4096; ++i) dl += std::abs (sp.getSample (0, i) - sp.getSample (1, i));
+        std::printf ("spread 100: L-R difference %.3f\n", dl);
+        setP (p, "spread", 0.0f);
+        // pente 24 dB : coupure a 100 Hz, energie a 40 Hz
+        setP (p, "lowcut", 100.0f);
+        p.setCutSlope (12); auto s12 = measure (p, 8192);
+        p.setCutSlope (24); auto s24 = measure (p, 8192);
+        std::printf ("low cut 100 Hz, 30-50 Hz : 12 dB/oct %.2f dB, 24 dB/oct %.2f dB\n", bandDb (s12, 0, 30, 50), bandDb (s24, 0, 30, 50));
+        // longueur limitee
+        p.setLengthMs (20);
+        std::printf ("length 20 ms: used %.1f ms, tail %.3f s\n", p.getInfo (0).usedMs, p.getTailLengthSeconds());
+        p.setLengthMs (0);
+        // reverb longue : temps de chargement (re-echantillonnage 44,1 -> 48 kHz)
+        if (arg (4).isNotEmpty())
+        {
+            ImpulseProcessor q;
+            q.setPlayConfigDetails (2, 2, rate, block); q.prepareToPlay (rate, block);
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            const bool l = q.loadIR (0, juce::File (arg (4)));
+            std::printf ("long IR load %d : %.0f ms\n", (int) l, juce::Time::getMillisecondCounterHiRes() - t0);
+        }
+        return 0;
+    }
+
     if (mode == "process")
     {
         juce::AudioFormatManager fm; fm.registerBasicFormats();

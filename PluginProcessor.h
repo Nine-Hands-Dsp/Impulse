@@ -29,6 +29,10 @@ struct IRInfo
     int bits = 0, channels = 0;
     bool isFloat = false, isLong = false;
     float normDb = 0.0f;           // gain de normalisation applique (dB)
+    float alignMs = 0.0f;          // retard ajoute par l'alignement automatique (ms, 0 = aucun)
+    bool minPhase = false;         // IR convertie en phase minimale
+    double usedMs = 0.0;           // longueur effectivement utilisee (ms, apres la limite de longueur)
+    bool limited = false;          // IR raccourcie par le reglage IR Length
     std::vector<float> peakMin, peakMax;   // forme d'onde pour l'affichage (-1..1, normalisee a la crete)
 };
 
@@ -93,6 +97,26 @@ public:
     void initPreset();
     juce::uint32 getPresetVersion() const { return presetVersion.load(); }
 
+    // ---------------------------------------------------------------- reglages du moteur (menu Settings, enregistres avec le projet et les presets)
+    bool getAutoAlign() const { return autoAlign.load(); }
+    bool getMinPhase() const { return minPhase.load(); }
+    int  getLengthMs() const { return lengthMs.load(); }     // 0 = IR entiere
+    int  getCutSlope() const { return cutSlope.load(); }     // 12 ou 24 dB/octave
+    void setAutoAlign (bool);
+    void setMinPhase (bool);
+    void setLengthMs (int);
+    void setCutSlope (int);
+    float getAlignQuality() const { return alignQuality.load(); }   // correlation A / B au calage (-1..1, < 0 : polarites opposees)
+    bool polarityOpposed() const { return polarityWarning.load(); } // A et B s'annulent : bouton de phase a inverser
+    bool exportBlend (const juce::File& file, juce::String& error);  // melange A + B ecrit en une seule IR (.wav)
+
+    // ---------------------------------------------------------------- reponse en frequence (affichage, thread de messages)
+    static constexpr int numRespPoints = 192;                        // 20 Hz - 20 kHz, echelle log
+    static float respFreq (int i) { return 20.0f * std::pow (1000.0f, (float) i / (float) (numRespPoints - 1)); }
+    // dB de A, de B et du melange tels qu'entendus (niveaux, MIX, phase, alignement, VARIPHI, LOW / HIGH CUT) ; vide si absent
+    void getResponses (std::vector<float>& dbA, std::vector<float>& dbB, std::vector<float>& dbMix) const;
+    std::atomic<bool> freqView { false };                            // ecrans : forme d'onde (false) ou reponse en frequence
+
     // ---------------------------------------------------------------- fader (dB) <-> position 0..1
     static float faderPosToDb (float pos);      // -100 = -inf
     static float faderDbToPos (float db);
@@ -139,12 +163,19 @@ private:
         double rawRate = 0.0;
         IRInfo info;
         float normGain = 1.0f;             // normalisation (energie unite), sans le pad
+        juce::AudioBuffer<float> base;     // IR prete (phase min., longueur, frequence de l'hote, gain), sans alignement
+        double delay = 0.0;                // retard d'alignement applique (echantillons de l'hote)
+        double sentDelay = -1.0;           // dernier retard envoye au moteur de convolution
+        std::vector<std::complex<float>> resp;   // reponse en frequence du noyau envoye (affichage)
+        bool dirty = true;                 // noyau a renvoyer au moteur
     };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void timerCallback() override;          // 60 Hz, thread de messages : tous les appels a l'hote
     void handleMidi (const juce::MidiBuffer&);
-    void pushKernel (int slot);              // re-echantillonne + gain -> moteur de convolution
+    void buildBase (int slot);               // (slotLock) phase min., longueur, re-echantillonnage, gain
+    void refreshKernels (int rebuild);       // rebuild : -1 = aucun, 0 / 1 = ce slot, 2 = les deux ; puis alignement et envoi
+    void sendKernel (int slot, juce::AudioBuffer<float>&& kernel);
     bool setSlotData (int slot, juce::AudioBuffer<float>&& data, double rate, const juce::String& name,
                       const juce::String& path, int bits, bool isFloat, double fileLengthMs, bool embedded);
     std::unique_ptr<juce::XmlElement> buildStateXml (bool embedIRs) const;
@@ -152,7 +183,6 @@ private:
     juce::String snapshotString() const;     // pour savoir si le preset a ete modifie
     void updateTail();
 
-    static juce::AudioBuffer<float> resampleSinc (const juce::AudioBuffer<float>& in, double srcRate, double dstRate);
 
     // ---- convolution
     juce::dsp::ConvolutionMessageQueue convQueue { 64 };
@@ -181,9 +211,10 @@ private:
         float process (float x, int c) { const float y = b0 * x + z1[c]; z1[c] = b1 * x - a1 * y + z2[c]; z2[c] = b2 * x - a2 * y; return y; }
         void reset() { z1[0] = z1[1] = z2[0] = z2[1] = 0; }
     };
-    static void setHighPass (Biquad&, double fc, double sr);
-    static void setLowPass (Biquad&, double fc, double sr);
-    Biquad hpf, lpf;
+    static void setHighPass (Biquad&, double fc, double sr, double q = 0.70710678);
+    static void setLowPass (Biquad&, double fc, double sr, double q = 0.70710678);
+    Biquad hpf, lpf, hpf2, lpf2;             // 2e etage : pente de 24 dB/octave (Butterworth 4e ordre)
+    int lastSlope = 12;
     float lastLow = -1.0f, lastHigh = -1.0f;
     float dcX[2] = {}, dcY[2] = {}, adaaX[2] = {};
     // lissage 2 poles des commandes (pedale d'expression sans saccades)
@@ -193,7 +224,14 @@ private:
     float overOs = 0.0f, overOs2 = 0.0f;
 
     std::atomic<float> *pActive, *pMix, *pOverload, *pVariphi, *pGainA, *pGainB, *pMuteA, *pMuteB,
-                       *pPhaseA, *pPhaseB, *pLowCut, *pHighCut, *pNormalize;
+                       *pPhaseA, *pPhaseB, *pLowCut, *pHighCut, *pNormalize, *pSpread;
+    Smooth2 smSpread;
+
+    // ---- reglages du moteur
+    std::atomic<bool> autoAlign { true }, minPhase { false };
+    std::atomic<int> lengthMs { 0 }, cutSlope { 12 };
+    std::atomic<float> alignQuality { 0.0f };
+    std::atomic<bool> polarityWarning { false };
 
     // ---- anti-gel : MIDI (thread audio) -> parametres (timer)
     std::atomic<float> pendingValue[numParamLearn];

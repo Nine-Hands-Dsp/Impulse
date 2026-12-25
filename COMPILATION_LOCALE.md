@@ -1,6 +1,6 @@
 # Impulse - compilation locale
 
-Version : 1.7.1 (sources completes, sans GitHub).
+Version : 1.8.0 (sources completes, sans GitHub).
 
 ## Windows
 1. Installer : Visual Studio 2022 (charge « Developpement Desktop en C++ »), CMake 3.22 ou plus, Git.

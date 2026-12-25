@@ -1,5 +1,16 @@
 # Impulse - historique des modifications
 
+## 1.8.0 (25 déc. 2026)
+- Alignement automatique de A et B (clic droit > Settings > Auto Align A / B, activé sur les nouvelles instances) : les deux IR arrivent en même temps, plus de son creux quand on mélange deux micros. Le décalage appliqué s'affiche sous les infos de l'IR et dans le clic droit de chaque IR. Les projets et presets existants gardent leur son tant qu'on ne l'active pas.
+- A et B en opposition de polarité (ils s'annulent) : message dans la ligne d'état et dans le clic droit, il suffit d'appuyer sur Ø.
+- Phase minimale pour les IR de baffle (Settings > Minimum Phase) : plus de retard au début de l'IR, mélanges sans creux.
+- Longueur des IR réglable (Settings > IR Length : Full, 500, 200, 100, 50, 20 ms), avec fondu de fin : graves plus serrés et moins de charge processeur.
+- Pente des filtres Low Cut / High Cut au choix : 12 ou 24 dB / octave (Settings > Filter Slope).
+- Stereo Spread (Settings > Stereo Spread, automatisable) : A part vers la gauche et B vers la droite, pour un son plus large en stéréo.
+- Export Blended IR... (clic droit) : le mélange A + B tel qu'on l'entend (niveaux, MIX, phase, alignement, VARIPHI, filtres, spread) dans un seul fichier .wav 48 kHz 24 bits, à charger dans n'importe quel chargeur d'IR ou multi-effet.
+- Chargement des IR nettement plus rapide (surtout les reverbs longues et au changement de fréquence d'échantillonnage), même qualité.
+- Noms des réglages avec une majuscule à chaque mot : Low Cut, High Cut, Phase Invert A / B.
+
 ## 1.7.7 (20 déc. 2026)
 - Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
 

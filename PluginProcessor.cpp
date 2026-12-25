@@ -4,6 +4,7 @@
 #include "NhdStack.h"
 #include "PluginEditor.h"
 #include "ColourPicker.h"
+#include "IREngine.h"
 
 namespace
 {
@@ -19,12 +20,15 @@ namespace
     // log(cosh(u)) sans debordement (antiderivee de tanh)
     inline float logCosh (float u) { const float a = std::abs (u); return a + std::log1p (std::exp (-2.0f * a)) - 0.69314718f; }
 
-    double besselI0 (double x)
+    constexpr double kAlignMaxMs   = 3.0;    // alignement automatique : recherche jusqu'a 3 ms d'ecart entre A et B
+    constexpr double kMinPhaseMaxS = 2.0;    // phase minimale reservee aux IR courtes (baffles), pas aux reverbes
+
+    // panoramique a puissance constante, 1 au centre : p = -1 (gauche) .. +1 (droite)
+    inline void panGains (float p, float& l, float& r)
     {
-        double sum = 1.0, term = 1.0;
-        const double q = x * x * 0.25;
-        for (int k = 1; k < 40; ++k) { term *= q / ((double) k * k); sum += term; if (term < 1e-12 * sum) break; }
-        return sum;
+        const float a = (p + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+        l = std::cos (a) * juce::MathConstants<float>::sqrt2;
+        r = std::sin (a) * juce::MathConstants<float>::sqrt2;
     }
 }
 
@@ -136,16 +140,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout ImpulseProcessor::createLayo
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "gainB", 1 }, "Level B", NormalisableRange<float> (0.0f, 1.0f), faderDefaultPos, fader));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "muteA", 1 },  "Mute A", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "muteB", 1 },  "Mute B", false));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "phaseA", 1 }, "Phase invert A", false));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "phaseB", 1 }, "Phase invert B", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "phaseA", 1 }, "Phase Invert A", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "phaseB", 1 }, "Phase Invert B", false));
 
     NormalisableRange<float> lowR (20.0f, 400.0f); lowR.setSkewForCentre (80.0f);
     NormalisableRange<float> highR (2000.0f, 20000.0f); highR.setSkewForCentre (7000.0f);
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "lowcut", 1 }, "Low cut", lowR, 20.0f,
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "lowcut", 1 }, "Low Cut", lowR, 20.0f,
         AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return v <= 20.5f ? String ("Off") : String ((int) std::lround (v)); })));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "highcut", 1 }, "High cut", highR, 20000.0f,
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "highcut", 1 }, "High Cut", highR, 20000.0f,
         AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return v >= 19900.0f ? String ("Off") : String ((int) std::lround (v)); })));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "normalize", 1 }, "Normalize IRs", true));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "spread", 2 }, "Stereo Spread", NormalisableRange<float> (0.0f, 100.0f), 0.0f, pct));
     return { p.begin(), p.end() };
 }
 
@@ -174,6 +179,7 @@ ImpulseProcessor::ImpulseProcessor()
     pPhaseA = apvts.getRawParameterValue ("phaseA");     pPhaseB = apvts.getRawParameterValue ("phaseB");
     pLowCut = apvts.getRawParameterValue ("lowcut");     pHighCut = apvts.getRawParameterValue ("highcut");
     pNormalize = apvts.getRawParameterValue ("normalize");
+    pSpread = apvts.getRawParameterValue ("spread");
     for (int i = 0; i < numParamLearn; ++i)
     {
         queuedPtr[i] = apvts.getRawParameterValue (learnDef (i).id);
@@ -217,7 +223,11 @@ void ImpulseProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         irTail[s]->reset();
         tailWasOn[s] = false;
     }
-    for (int s = 0; s < numSlots; ++s) pushKernel (s);     // IR re-echantillonnees a la frequence de l'hote
+    {
+        const juce::ScopedLock sl (slotLock);
+        for (auto& sl2 : slots) sl2.sentDelay = -1.0;      // moteurs prepares a nouveau : noyaux a renvoyer
+    }
+    refreshKernels (2);                                     // IR re-echantillonnees a la frequence de l'hote, puis alignees
 
     for (int c = 0; c < 2; ++c) adaaX[c] = 0.0f;
     setLatencySamples ((int) kBaseDelay);
@@ -236,31 +246,32 @@ void ImpulseProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     bufB.setSize (2, maxBlock, false, true, true);
 
     const float k = 1.0f - std::exp (-1.0f / (0.012f * (float) hostRate));   // 2 poles de 12 ms
-    for (auto* s : { &smVar, &smGA, &smGB, &smDryW, &smActive }) s->k = k;
+    for (auto* s : { &smVar, &smGA, &smGB, &smDryW, &smActive, &smSpread }) s->k = k;
+    smSpread.set (pSpread->load() * 0.01f);
     osK = k;
     smVar.set (pVariphi->load() * 0.01f);
     smActive.set (pActive->load() > 0.5f ? 1.0f : 0.0f);
     smGA.set (0.0f); smGB.set (0.0f); smDryW.set (1.0f);
     overOs = overOs2 = pOverload->load() * 0.01f;
 
-    hpf.reset(); lpf.reset(); lastLow = lastHigh = -1.0f;
+    hpf.reset(); lpf.reset(); hpf2.reset(); lpf2.reset(); lastLow = lastHigh = -1.0f;
     for (int c = 0; c < 2; ++c) dcX[c] = dcY[c] = 0.0f;
 }
 
 // ============================================================================ filtres de sortie
-void ImpulseProcessor::setHighPass (Biquad& f, double fc, double sr)
+void ImpulseProcessor::setHighPass (Biquad& f, double fc, double sr, double q)
 {
     if (fc <= 20.5) { f.b0 = 1; f.b1 = f.b2 = f.a1 = f.a2 = 0; return; }
-    const double w = juce::MathConstants<double>::twoPi * fc / sr, cw = std::cos (w), al = std::sin (w) / (2.0 * 0.7071);
+    const double w = juce::MathConstants<double>::twoPi * fc / sr, cw = std::cos (w), al = std::sin (w) / (2.0 * q);
     const double a0 = 1.0 + al;
     f.b0 = (float) ((1.0 + cw) * 0.5 / a0); f.b1 = (float) (-(1.0 + cw) / a0); f.b2 = f.b0;
     f.a1 = (float) (-2.0 * cw / a0);        f.a2 = (float) ((1.0 - al) / a0);
 }
 
-void ImpulseProcessor::setLowPass (Biquad& f, double fc, double sr)
+void ImpulseProcessor::setLowPass (Biquad& f, double fc, double sr, double q)
 {
     if (fc >= 19900.0 || fc >= sr * 0.45) { f.b0 = 1; f.b1 = f.b2 = f.a1 = f.a2 = 0; return; }
-    const double w = juce::MathConstants<double>::twoPi * fc / sr, cw = std::cos (w), al = std::sin (w) / (2.0 * 0.7071);
+    const double w = juce::MathConstants<double>::twoPi * fc / sr, cw = std::cos (w), al = std::sin (w) / (2.0 * q);
     const double a0 = 1.0 + al;
     f.b0 = (float) ((1.0 - cw) * 0.5 / a0); f.b1 = (float) ((1.0 - cw) / a0); f.b2 = f.b0;
     f.a1 = (float) (-2.0 * cw / a0);        f.a2 = (float) ((1.0 - al) / a0);
@@ -300,9 +311,21 @@ void ImpulseProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const float lowT = pLowCut->load (std::memory_order_relaxed), highT = pHighCut->load (std::memory_order_relaxed);
     const float lowF  = lastLow  < 0 ? lowT  : lastLow  + 0.35f * (lowT - lastLow);
     const float highF = lastHigh < 0 ? highT : lastHigh + 0.35f * (highT - lastHigh);
-    if (std::abs (lowF - lastLow) > 0.01f)   { setHighPass (hpf, lowF, hostRate);  lastLow = lowF; }
-    if (std::abs (highF - lastHigh) > 0.5f)  { setLowPass (lpf, highF, hostRate);  lastHigh = highF; }
+    // pente 12 dB/oct : un etage (Q 0,707) ; 24 dB/oct : Butterworth du 4e ordre (Q 0,541 et 1,307)
+    const int slope = cutSlope.load (std::memory_order_relaxed) >= 24 ? 24 : 12;
+    if (slope != lastSlope) { lastSlope = slope; lastLow = lastHigh = -1.0f; hpf2.reset(); lpf2.reset(); }
+    const double q1 = slope == 24 ? 0.54119610 : 0.70710678, q2 = 1.30656296;
+    if (lastLow < 0 || std::abs (lowF - lastLow) > 0.01f)
+    {
+        setHighPass (hpf, lowF, hostRate, q1); setHighPass (hpf2, lowF, hostRate, q2); lastLow = lowF;
+    }
+    if (lastHigh < 0 || std::abs (highF - lastHigh) > 0.5f)
+    {
+        setLowPass (lpf, highF, hostRate, q1); setLowPass (lpf2, highF, hostRate, q2); lastHigh = highF;
+    }
     const bool useHp = lastLow > 20.5f, useLp = lastHigh < 19900.0f && lastHigh < hostRate * 0.45;
+    const bool use2 = slope == 24;
+    const float tSpread = (actA && actB && nCh > 1) ? juce::jlimit (0.0f, 1.0f, pSpread->load (std::memory_order_relaxed) * 0.01f) : 0.0f;
     const float dcR = 1.0f - juce::MathConstants<float>::twoPi * 8.0f / (float) hostRate;
 
     for (int start = 0; start < total; start += maxBlock)
@@ -381,13 +404,17 @@ void ImpulseProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         for (int i = 0; i < n; ++i)
         {
             const float gA = smGA.next (tGA), gB = smGB.next (tGB), gD = smDryW.next (wDry), act = smActive.next (tAct);
+            // STEREO SPREAD : A vers la gauche, B vers la droite (puissance constante)
+            const float sp = smSpread.next (tSpread);
+            float aL = 1.0f, aR = 1.0f, bL = 1.0f, bR = 1.0f;
+            if (sp > 1.0e-4f) { panGains (-sp, aL, aR); panGains (sp, bL, bR); }
             for (int c = 0; c < nCh; ++c)
             {
                 float y = gD * passBuf.getSample (c, i);
-                if (runA) y += gA * bufA.getSample (c, i);
-                if (runB) y += gB * bufB.getSample (c, i);
-                if (useHp) y = hpf.process (y, c);
-                if (useLp) y = lpf.process (y, c);
+                if (runA) y += gA * (c == 0 ? aL : aR) * bufA.getSample (c, i);
+                if (runB) y += gB * (c == 0 ? bL : bR) * bufB.getSample (c, i);
+                if (useHp) { y = hpf.process (y, c); if (use2) y = hpf2.process (y, c); }
+                if (useLp) { y = lpf.process (y, c); if (use2) y = lpf2.process (y, c); }
                 const float dry = dryBuf.getSample (c, i);
                 io[c][i] = dry + act * (y - dry);
             }
@@ -510,63 +537,45 @@ void ImpulseProcessor::timerCallback()
     if (norm != lastNormalize)
     {
         lastNormalize = norm;
-        for (int s = 0; s < numSlots; ++s) pushKernel (s);
+        refreshKernels (2);
         infoVersion++;
     }
-}
-
-// ============================================================================ IR : re-echantillonnage sinc fenetre
-juce::AudioBuffer<float> ImpulseProcessor::resampleSinc (const juce::AudioBuffer<float>& in, double srcRate, double dstRate)
-{
-    if (srcRate <= 0 || dstRate <= 0 || std::abs (srcRate - dstRate) < 0.5) return in;
-    const double r = srcRate / dstRate;                    // echantillons d'entree par echantillon de sortie
-    const double beta = juce::jmin (1.0, 1.0 / r) * 0.97;  // coupure anti-repliement
-    constexpr int Z = 24;                                  // passages par zero
-    const double halfW = Z / beta;
-    const double kaiserB = 8.0, i0b = besselI0 (kaiserB);
-    const int nIn = in.getNumSamples();
-    const int nOut = juce::jmax (1, (int) std::ceil (nIn / r));
-    juce::AudioBuffer<float> out (in.getNumChannels(), nOut);
-    std::vector<double> w;
-    for (int n = 0; n < nOut; ++n)
+    // opposition de polarite A / B (signalee a l'interface) : correlation au pic x boutons de phase
     {
-        const double t = n * r;
-        const int k0 = (int) std::ceil (t - halfW), k1 = (int) std::floor (t + halfW);
-        w.clear();
-        for (int k = k0; k <= k1; ++k)
-        {
-            const double x = t - k;
-            const double u = x / halfW;
-            if (std::abs (u) >= 1.0) { w.push_back (0.0); continue; }
-            const double bx = beta * x;
-            const double sinc = std::abs (bx) < 1e-9 ? 1.0 : std::sin (juce::MathConstants<double>::pi * bx) / (juce::MathConstants<double>::pi * bx);
-            w.push_back (beta * sinc * besselI0 (kaiserB * std::sqrt (1.0 - u * u)) / i0b);
-        }
-        for (int c = 0; c < in.getNumChannels(); ++c)
-        {
-            const float* src = in.getReadPointer (c);
-            double acc = 0.0;
-            for (int k = k0, j = 0; k <= k1; ++k, ++j)
-                if (k >= 0 && k < nIn) acc += w[(size_t) j] * src[k];
-            out.setSample (c, n, (float) (acc * r));   // r : conserve la reponse en frequence (meme loi que JUCE)
-        }
+        const float q = alignQuality.load();
+        const bool flip = (pPhaseA->load() > 0.5f) != (pPhaseB->load() > 0.5f);
+        polarityWarning.store (hasIR[0].load() && hasIR[1].load() && std::abs (q) > 0.3f && (flip ? -q : q) < 0.0f);
     }
-    return out;
 }
 
-void ImpulseProcessor::pushKernel (int s)
+// ============================================================================ IR : preparation et envoi au moteur
+void ImpulseProcessor::buildBase (int s)
 {
-    const juce::ScopedLock sl (slotLock);
     auto& slot = slots[s];
-    if (slot.raw.getNumSamples() == 0 || slot.rawRate <= 0) return;
-    auto kernel = resampleSinc (slot.raw, slot.rawRate, hostRate);
+    if (slot.raw.getNumSamples() == 0 || slot.rawRate <= 0) { slot.base.setSize (0, 0); slot.dirty = true; return; }
+    juce::AudioBuffer<float> x (slot.raw);
+    // phase minimale (IR de baffle seulement) : plus de pre-retard, A et B se melangent sans creux de phase
+    const bool mp = minPhase.load() && (double) x.getNumSamples() / slot.rawRate <= kMinPhaseMaxS;
+    if (mp) x = ir::minimumPhase (x);
+    const int before = x.getNumSamples();
+    ir::limitLength (x, slot.rawRate, (double) lengthMs.load());
+    slot.info.limited = x.getNumSamples() < before;
+    slot.info.minPhase = mp;
+    slot.info.usedMs = 1000.0 * x.getNumSamples() / slot.rawRate;
+    auto kernel = ir::resample (x, slot.rawRate, hostRate);
     const bool norm = pNormalize->load() > 0.5f;
     // normalise (energie unite, methode TONE3000) : -6 dB pour un baffle -> sortie ~ entree sur un signal d'ampli
     // brut (loi NAM) : IR telle quelle a -18 dB ; IR longue (reverb) : pas de pad
-    const float pad = slot.info.isLong ? 1.0f : dbToGain (norm ? -6.0f : -18.0f);
+    const float pad = slot.info.isLong ? 1.0f : juce::Decibels::decibelsToGain (norm ? -6.0f : -18.0f);
     const float g = (norm ? slot.normGain : 1.0f) * pad;
     kernel.applyGain (g);
     slot.info.normDb = juce::Decibels::gainToDecibels (g, -120.0f);
+    slot.base = std::move (kernel);
+    slot.dirty = true;
+}
+
+void ImpulseProcessor::sendKernel (int s, juce::AudioBuffer<float>&& kernel)
+{
     const auto stereo = kernel.getNumChannels() > 1 ? juce::dsp::Convolution::Stereo::yes : juce::dsp::Convolution::Stereo::no;
     // IR longue : tete (1024 echantillons) dans le moteur principal, le reste dans le moteur de la queue (thread a part)
     const int len = kernel.getNumSamples();
@@ -588,6 +597,123 @@ void ImpulseProcessor::pushKernel (int s)
         conv[s]->loadImpulseResponse (std::move (kernel), hostRate, stereo, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
     }
 }
+
+void ImpulseProcessor::refreshKernels (int rebuild)
+{
+    const juce::ScopedLock sl (slotLock);
+    for (int s = 0; s < numSlots; ++s)
+        if (rebuild == 2 || rebuild == s) buildBase (s);
+
+    // alignement automatique : l'IR qui arrive en premier est retardee pour que les deux arrivent ensemble
+    double d[numSlots] = { 0.0, 0.0 };
+    const bool both = slots[0].base.getNumSamples() > 0 && slots[1].base.getNumSamples() > 0;
+    if (both)
+    {
+        // correlation calculee meme sans alignement automatique : elle signale une opposition de polarite A / B
+        float q = 0.0f;
+        const double lag = ir::findLag (slots[0].base, slots[1].base, (int) std::ceil (kAlignMaxMs * 0.001 * hostRate), &q);
+        if (autoAlign.load()) { if (lag > 0) d[0] = lag; else d[1] = -lag; }     // lag > 0 : B arrive apres A -> on retarde A
+        alignQuality.store (q);
+    }
+    else alignQuality.store (0.0f);
+
+    for (int s = 0; s < numSlots; ++s)
+    {
+        auto& slot = slots[s];
+        slot.delay = d[s];
+        slot.info.alignMs = (float) (1000.0 * d[s] / hostRate);
+        if (slot.base.getNumSamples() == 0) { slot.sentDelay = -1.0; continue; }
+        if (! slot.dirty && std::abs (slot.sentDelay - d[s]) < 1.0e-4) continue;    // rien n'a change : pas de fondu inutile
+        auto kernel = d[s] > 1.0e-4 ? ir::resample (slot.base, hostRate, hostRate, d[s]) : juce::AudioBuffer<float> (slot.base);
+        {
+            // reponse en frequence pour l'affichage (8192 premiers echantillons, moyenne des canaux)
+            slot.resp.assign ((size_t) numRespPoints, {});
+            const int n = juce::jmin (8192, kernel.getNumSamples()), nc = kernel.getNumChannels();
+            for (int k = 0; k < numRespPoints; ++k)
+            {
+                const double w = juce::MathConstants<double>::twoPi * respFreq (k) / hostRate;
+                const std::complex<double> step (std::cos (w), -std::sin (w));
+                std::complex<double> rot (1.0, 0.0), acc (0.0, 0.0);
+                for (int i = 0; i < n; ++i)
+                {
+                    double v = 0.0;
+                    for (int c = 0; c < nc; ++c) v += kernel.getSample (c, i);
+                    acc += rot * (v / nc);
+                    rot *= step;
+                    if ((i & 1023) == 1023) rot /= std::abs (rot);   // derive numerique
+                }
+                slot.resp[(size_t) k] = std::complex<float> ((float) acc.real(), (float) acc.imag());
+            }
+        }
+        sendKernel (s, std::move (kernel));
+        slot.sentDelay = d[s];
+        slot.dirty = false;
+    }
+}
+
+void ImpulseProcessor::getResponses (std::vector<float>& dbA, std::vector<float>& dbB, std::vector<float>& dbMix) const
+{
+    dbA.clear(); dbB.clear(); dbMix.clear();
+    std::vector<std::complex<float>> ra, rb;
+    {
+        const juce::ScopedLock sl (slotLock);
+        if (slots[0].base.getNumSamples() > 0) ra = slots[0].resp;
+        if (slots[1].base.getNumSamples() > 0) rb = slots[1].resp;
+    }
+    if (ra.empty() && rb.empty()) return;
+    // memes poids que le son
+    const bool actA = ! ra.empty() && pMuteA->load() < 0.5f, actB = ! rb.empty() && pMuteB->load() < 0.5f;
+    const float m = juce::jlimit (-1.0f, 1.0f, pMix->load() * 0.01f);
+    float wA = 0.0f, wB = 0.0f;
+    if (actA && actB) { wA = 0.5f * (1.0f - m); wB = 0.5f * (1.0f + m); }
+    else if (actA) wA = 1.0f; else if (actB) wB = 1.0f;
+    const float lvA = faderPosToGain (pGainA->load()) * (pPhaseA->load() > 0.5f ? -1.0f : 1.0f);
+    const float lvB = faderPosToGain (pGainB->load()) * (pPhaseB->load() > 0.5f ? -1.0f : 1.0f);
+    const double tau = juce::jlimit (0.0f, 1.0f, pVariphi->load() * 0.01f) * kVariphiMaxMs * 0.001;
+    const int slope = cutSlope.load() >= 24 ? 24 : 12;
+    const double q1 = slope == 24 ? 0.54119610 : 0.70710678, q2 = 1.30656296;
+    Biquad h1, h2, l1, l2;
+    const double lowF = pLowCut->load(), highF = pHighCut->load();
+    setHighPass (h1, lowF, hostRate, q1); setHighPass (h2, lowF, hostRate, q2);
+    setLowPass (l1, highF, hostRate, q1); setLowPass (l2, highF, hostRate, q2);
+    auto biq = [] (const Biquad& b, std::complex<double> z1)   // z1 = e^-jw
+    {
+        return ((double) b.b0 + (double) b.b1 * z1 + (double) b.b2 * z1 * z1) / (1.0 + (double) b.a1 * z1 + (double) b.a2 * z1 * z1);
+    };
+    auto db = [] (std::complex<double> v) { return (float) juce::jmax (-120.0, 20.0 * std::log10 (std::abs (v) + 1e-12)); };
+    for (int k = 0; k < numRespPoints; ++k)
+    {
+        const double w = juce::MathConstants<double>::twoPi * respFreq (k) / hostRate;
+        const std::complex<double> z1 (std::cos (w), -std::sin (w));
+        std::complex<double> f = biq (h1, z1) * biq (l1, z1);
+        if (slope == 24) f *= biq (h2, z1) * biq (l2, z1);
+        const std::complex<double> vari (std::cos (w * tau * hostRate), -std::sin (w * tau * hostRate));
+        std::complex<double> a, b;
+        if (! ra.empty()) a = std::complex<double> (ra[(size_t) k]) * (double) lvA * f;
+        if (! rb.empty()) b = std::complex<double> (rb[(size_t) k]) * (double) lvB * vari * f;
+        if (! ra.empty()) dbA.push_back (db (a));
+        if (! rb.empty()) dbB.push_back (db (b));
+        dbMix.push_back (db ((double) wA * a + (double) wB * b));
+    }
+}
+
+void ImpulseProcessor::setAutoAlign (bool b)
+{
+    if (autoAlign.exchange (b) == b) return;
+    refreshKernels (-1); infoVersion++;
+}
+void ImpulseProcessor::setMinPhase (bool b)
+{
+    if (minPhase.exchange (b) == b) return;
+    refreshKernels (2); updateTail(); infoVersion++;
+}
+void ImpulseProcessor::setLengthMs (int ms)
+{
+    ms = juce::jlimit (0, 10000, ms);
+    if (lengthMs.exchange (ms) == ms) return;
+    refreshKernels (2); updateTail(); infoVersion++;
+}
+void ImpulseProcessor::setCutSlope (int db) { cutSlope.store (db >= 24 ? 24 : 12); infoVersion++; }
 
 // ============================================================================ IR : chargement
 bool ImpulseProcessor::isIRFile (const juce::File& f)
@@ -696,8 +822,8 @@ bool ImpulseProcessor::setSlotData (int s, juce::AudioBuffer<float>&& data, doub
         slots[s].normGain = normGain;
         slots[s].info = std::move (info);
     }
-    pushKernel (s);
     hasIR[s].store (true);
+    refreshKernels (s);
     updateTail();
     infoVersion++;
     return true;
@@ -714,6 +840,7 @@ void ImpulseProcessor::clearIR (int s)
         slots[s].rawRate = 0;
         slots[s].info = IRInfo();
     }
+    refreshKernels (s);       // l'autre IR n'a plus besoin d'etre retardee
     updateTail();
     infoVersion++;
 }
@@ -757,8 +884,87 @@ void ImpulseProcessor::updateTail()
 {
     double t = 0.0;
     const juce::ScopedLock sl (slotLock);
-    for (auto& s : slots) if (s.rawRate > 0) t = juce::jmax (t, s.raw.getNumSamples() / s.rawRate);
+    for (auto& s : slots) if (s.rawRate > 0) t = juce::jmax (t, (s.info.usedMs > 0 ? s.info.usedMs * 0.001 : s.raw.getNumSamples() / s.rawRate));
     tailSeconds.store (t);
+}
+
+// ============================================================================ export du melange A + B en une seule IR
+bool ImpulseProcessor::exportBlend (const juce::File& file, juce::String& error)
+{
+    const bool loadedA = hasIR[0].load(), loadedB = hasIR[1].load();
+    const bool actA = loadedA && pMuteA->load() < 0.5f, actB = loadedB && pMuteB->load() < 0.5f;
+    if (! actA && ! actB) { error = "No IR to export (load an IR, or unmute one)."; return false; }
+
+    // memes poids que le son : MIX, niveaux, phase, VARIPHI, alignement, STEREO SPREAD, LOW / HIGH CUT
+    const float m = juce::jlimit (-1.0f, 1.0f, pMix->load() * 0.01f);
+    float wA = 0.0f, wB = 0.0f;
+    if (actA && actB) { wA = 0.5f * (1.0f - m); wB = 0.5f * (1.0f + m); }
+    else if (actA) wA = 1.0f; else wB = 1.0f;
+    const float gA = wA * faderPosToGain (pGainA->load()) * (pPhaseA->load() > 0.5f ? -1.0f : 1.0f);
+    const float gB = wB * faderPosToGain (pGainB->load()) * (pPhaseB->load() > 0.5f ? -1.0f : 1.0f);
+    const double variSamples = juce::jlimit (0.0f, 1.0f, pVariphi->load() * 0.01f) * kVariphiMaxMs * 0.001 * hostRate;
+    const float spread = (actA && actB) ? juce::jlimit (0.0f, 1.0f, pSpread->load() * 0.01f) : 0.0f;
+
+    juce::AudioBuffer<float> ka, kb;
+    {
+        const juce::ScopedLock sl (slotLock);
+        if (actA && slots[0].base.getNumSamples() > 0) ka = ir::resample (slots[0].base, hostRate, hostRate, slots[0].delay);
+        if (actB && slots[1].base.getNumSamples() > 0) kb = ir::resample (slots[1].base, hostRate, hostRate, slots[1].delay + variSamples);
+    }
+    const bool stereo = ka.getNumChannels() > 1 || kb.getNumChannels() > 1 || spread > 1.0e-4f;
+    const int nCh = stereo ? 2 : 1;
+    const int len = juce::jmax (ka.getNumSamples(), kb.getNumSamples());
+    if (len <= 0) { error = "No IR to export."; return false; }
+    juce::AudioBuffer<float> out (nCh, len);
+    out.clear();
+    float aL = 1, aR = 1, bL = 1, bR = 1;
+    if (spread > 1.0e-4f) { panGains (-spread, aL, aR); panGains (spread, bL, bR); }
+    for (int c = 0; c < nCh; ++c)
+    {
+        if (ka.getNumSamples() > 0) out.addFrom (c, 0, ka, juce::jmin (c, ka.getNumChannels() - 1), 0, ka.getNumSamples(), gA * (c == 0 ? aL : aR));
+        if (kb.getNumSamples() > 0) out.addFrom (c, 0, kb, juce::jmin (c, kb.getNumChannels() - 1), 0, kb.getNumSamples(), gB * (c == 0 ? bL : bR));
+    }
+    // filtres de sortie
+    const int slope = cutSlope.load() >= 24 ? 24 : 12;
+    const double q1 = slope == 24 ? 0.54119610 : 0.70710678, q2 = 1.30656296;
+    Biquad h1, h2, l1, l2;
+    const double lowF = pLowCut->load(), highF = pHighCut->load();
+    setHighPass (h1, lowF, hostRate, q1); setHighPass (h2, lowF, hostRate, q2);
+    setLowPass (l1, highF, hostRate, q1); setLowPass (l2, highF, hostRate, q2);
+    for (int c = 0; c < nCh; ++c)
+    {
+        auto* d = out.getWritePointer (c);
+        for (int i = 0; i < len; ++i)
+        {
+            float y = d[i];
+            if (lowF > 20.5) { y = h1.process (y, c); if (slope == 24) y = h2.process (y, c); }
+            if (highF < 19900.0 && highF < hostRate * 0.45) { y = l1.process (y, c); if (slope == 24) y = l2.process (y, c); }
+            d[i] = y;
+        }
+    }
+    // 48 kHz (format attendu par les pedales et les multi-effets), fin silencieuse retiree, crete a -1 dBFS
+    juce::AudioBuffer<float> w = ir::resample (out, hostRate, 48000.0);
+    float peak = 0.0f;
+    for (int c = 0; c < nCh; ++c) peak = juce::jmax (peak, w.getMagnitude (c, 0, w.getNumSamples()));
+    if (peak <= 1.0e-9f) { error = "The blend is silent (A and B cancel each other)."; return false; }
+    int last = 0;
+    for (int c = 0; c < nCh; ++c)
+    {
+        const auto* d = w.getReadPointer (c);
+        for (int i = w.getNumSamples() - 1; i > last; --i) if (std::abs (d[i]) > peak * 3.16e-5f) { last = i; break; }
+    }
+    w.setSize (nCh, juce::jmax (64, last + 1), true, true, false);
+    w.applyGain (juce::Decibels::decibelsToGain (-1.0f) / peak);
+
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> os (file.createOutputStream());
+    if (os == nullptr) { error = "Cannot write " + file.getFullPathName(); return false; }
+    juce::WavAudioFormat wav;
+    auto writer = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (48000.0)
+                                               .withNumChannels (nCh).withBitsPerSample (24));
+    if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (w, 0, w.getNumSamples()))
+    { error = "Cannot write " + file.getFullPathName(); return false; }
+    return true;
 }
 
 // ============================================================================ etat (projet) et presets
@@ -779,6 +985,11 @@ std::unique_ptr<juce::XmlElement> ImpulseProcessor::buildStateXml (bool embedIRs
 {
     auto xml = std::make_unique<juce::XmlElement> ("IMPULSE");
     xml->setAttribute ("version", JucePlugin_VersionString);
+    // reglages du moteur (absents des projets d'avant la 1.8.0 : son d'origine garde)
+    xml->setAttribute ("align", autoAlign.load() ? 1 : 0);
+    xml->setAttribute ("minPhase", minPhase.load() ? 1 : 0);
+    xml->setAttribute ("lengthMs", lengthMs.load());
+    xml->setAttribute ("slope", cutSlope.load());
     if (auto st = const_cast<juce::AudioProcessorValueTreeState&> (apvts).copyState().createXml()) xml->addChildElement (st.release());
     const juce::ScopedLock sl (slotLock);
     for (int s = 0; s < numSlots; ++s)
@@ -828,6 +1039,11 @@ void ImpulseProcessor::applyStateXml (const juce::XmlElement& xml)
 {
     if (auto* st = xml.getChildByName (apvts.state.getType()))
         apvts.replaceState (juce::ValueTree::fromXml (*st));
+    // reglages du moteur avant le chargement des IR (un seul calcul des noyaux) ; anciens projets : comme avant
+    autoAlign.store (xml.getIntAttribute ("align", 0) != 0);
+    minPhase.store (xml.getIntAttribute ("minPhase", 0) != 0);
+    lengthMs.store (juce::jlimit (0, 10000, xml.getIntAttribute ("lengthMs", 0)));
+    cutSlope.store (xml.getIntAttribute ("slope", 12) >= 24 ? 24 : 12);
 
     for (int s = 0; s < numSlots; ++s)
     {
@@ -911,6 +1127,7 @@ juce::String ImpulseProcessor::snapshotString() const
     for (auto* p : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
             s << rp->getParameterID() << '=' << juce::String (rp->getValue(), 4) << ';';
+    s << "align=" << (int) autoAlign.load() << ";mp=" << (int) minPhase.load() << ";len=" << lengthMs.load() << ";slope=" << cutSlope.load() << ';';
     const juce::ScopedLock sl (slotLock);
     for (auto& slot : slots) s << '|' << slot.info.path;
     return s;
@@ -1013,6 +1230,7 @@ void ImpulseProcessor::initPreset()
     for (auto* p : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
             rp->setValueNotifyingHost (rp->getDefaultValue());
+    autoAlign.store (true); minPhase.store (false); lengthMs.store (0); cutSlope.store (12);
     for (int s = 0; s < numSlots; ++s) clearIR (s);
     presetName.clear();
     presetSnapshot = snapshotString();
