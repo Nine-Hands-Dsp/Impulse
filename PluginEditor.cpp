@@ -1535,7 +1535,9 @@ ImpulseEditor::ImpulseEditor (ImpulseProcessor& p) : AudioProcessorEditor (&p), 
     setResizeLimits (kWin, kWinH, (int) std::lround (kWin * 2.5f), (int) std::lround (kWinH * 2.5f));   // jusqu'a 150 %
     hostLock.setLimits (kWin, kWinH, (int) std::lround (kWin * 2.5f), (int) std::lround (kWinH * 2.5f));
     getConstrainer()->setFixedAspectRatio ((double) kVisW / (double) kVisH);
-    applyScaleIndex (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiScaleIdx.load(), numSizes));
+    // taille de la fenêtre : celle choisie pour elle (enregistrée avec le projet), sinon la taille par défaut
+    sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, scaleWidth (0) }, { 75, scaleWidth (1) }, { 100, scaleWidth (2) } }, (int) std::lround (kWin * 2.5f),
+                     [this] (int w) { setWindowWidth (w); }, NineHandsWindow::SizeKeeper::byWidth);
 }
 
 ImpulseEditor::~ImpulseEditor()
@@ -1566,8 +1568,7 @@ void ImpulseEditor::checkRenderer()
         useSoftwareRenderer();
     if (stacked) return;                          // vue collee sous Ampire : sa taille vient d'Ampire
     hostLock.track (*this);
-    sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiScaleIdx.load(), numSizes)); },
-                     [this] (int) { applyScaleIndex (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiScaleIdx.load(), numSizes)); });
+    sizeKeeper.tick();
 }
 
 void ImpulseEditor::resetRenderer()
@@ -1635,25 +1636,10 @@ void ImpulseEditor::resized()
     content->editorResized();            // jamais de setSize ici (boucle avec l'hote a 125 / 150 %)
 }
 
-int ImpulseEditor::getScaleIndex() const
-{
-    const float s = (float) getWidth() / (float) kWin;
-    for (int i = 0; i < numSizes; ++i) if (std::abs (s - kScales[i]) < 0.02f) return i;
-    return -1;
-}
-
-void ImpulseEditor::setScaleIndex (int idx)
-{
-    idx = juce::jlimit (-1, numSizes - 1, idx);
-    proc.uiScaleIdx = idx;
-    applyScaleIndex (idx < 0 ? WigaWindowSize::defaultIndex (JucePlugin_Name, numSizes) : idx);
-}
-
 int ImpulseEditor::scaleWidth (int idx) { return (int) std::lround (kWin * kScales[juce::jlimit (0, numSizes - 1, idx)]); }
 
-void ImpulseEditor::applyScaleIndex (int idx)
+void ImpulseEditor::setWindowWidth (int w)
 {
-    const int w = scaleWidth (idx);
     setSize (w, (int) std::lround ((double) w * kVisH / kVisW));
     if (! stacked) hostLock.enforce();
 }
@@ -1667,34 +1653,20 @@ static ImpulseProcessor* procFor (juce::Component* c)
     return nullptr;
 }
 
-// Plugin size : ids 101..103 = tailles de cette fenetre, 120 + i = taille des nouvelles fenetres
-static void addSizeItems (juce::PopupMenu& m, juce::Component& c)
+// Plugin Size : taille de cette fenetre et tailles par defaut (NineHandsSize.h)
+static ImpulseEditor* editorOf (juce::Component* c)
 {
-    auto* ed = c.findParentComponentOfClass<ImpulseEditor>();
-    if (ed == nullptr) ed = dynamic_cast<ImpulseEditor*> (&c);
-    const int cur = ed != nullptr ? ed->getScaleIndex() : -1;
-    const int def = WigaWindowSize::defaultIndex (JucePlugin_Name, ImpulseEditor::numSizes);
-    const char* names[ImpulseEditor::numSizes] = { "60 %", "75 %", "100 %" };
-    juce::PopupMenu defSizes;
-    for (int i = 0; i < ImpulseEditor::numSizes; ++i)
-    {
-        m.addItem (NineHandsWindow::idSize + i, juce::String (names[i]) + (i == def ? "  (Default)" : ""), true, cur == i);
-        defSizes.addItem (NineHandsWindow::idDefault + i, names[i], true, i == def);
-    }
-    m.addSeparator();
-    m.addSubMenu ("Default Size", defSizes);
+    if (c == nullptr) return nullptr;
+    if (auto* ed = c->findParentComponentOfClass<ImpulseEditor>()) return ed;
+    return dynamic_cast<ImpulseEditor*> (c);
 }
+
+static void addSizeItems (juce::PopupMenu& m, juce::Component& c) { if (auto* ed = editorOf (&c)) m = ed->sizeKeeper.menu(); }
 
 static bool handleSizeChoice (int r, juce::Component* c)
 {
-    if (c == nullptr) return false;
-    auto* ed = c->findParentComponentOfClass<ImpulseEditor>();
-    if (ed == nullptr) ed = dynamic_cast<ImpulseEditor*> (c);
-    if (ed == nullptr) return false;
-    int inst = ed->getProc().uiScaleIdx.load();
-    if (NineHandsWindow::handleSize (r, JucePlugin_Name, ImpulseEditor::numSizes, inst) < 0) return false;
-    ed->setScaleIndex (inst);                  // -1 = suit la taille par defaut (ne fige pas l'instance)
-    return true;
+    auto* ed = editorOf (c);
+    return ed != nullptr && ed->sizeKeeper.handle (r);
 }
 
 static juce::String assignText (ImpulseProcessor& p, int i)

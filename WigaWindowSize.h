@@ -24,15 +24,4 @@ namespace WigaWindowSize
     }
 
     inline juce::File file (const juce::String& plugin) { return folder (plugin).getChildFile ("settings.xml"); }
-
-    // indice de la taille par defaut (0 si rien n'a ete choisi)
-    inline int defaultIndex (const juce::String& plugin, int numSizes)
-    {
-        return juce::jlimit (0, juce::jmax (0, numSizes - 1), NineHandsSettings::getInt (file (plugin), "defaultSize", 0));
-    }
-
-    inline void setDefaultIndex (const juce::String& plugin, int idx)
-    {
-        NineHandsSettings::setInt (file (plugin), "defaultSize", juce::jmax (0, idx));
-    }
 }
