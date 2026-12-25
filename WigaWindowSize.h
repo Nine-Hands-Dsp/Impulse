@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include "NineHandsFolder.h"
+#include "NineHandsSettings.h"
 
 // NINE HANDS | DSP : dossier de l'utilisateur du plugin (taille par defaut des nouvelles fenetres, couleur,
 // dossier des IR, presets), commun a toutes ses instances :
@@ -24,25 +25,14 @@ namespace WigaWindowSize
 
     inline juce::File file (const juce::String& plugin) { return folder (plugin).getChildFile ("settings.xml"); }
 
-    // indice de la taille par defaut (0 si rien n'a ete choisi ou fichier illisible)
+    // indice de la taille par defaut (0 si rien n'a ete choisi)
     inline int defaultIndex (const juce::String& plugin, int numSizes)
     {
-        const auto f = file (plugin);
-        if (f.existsAsFile())
-            if (auto x = juce::XmlDocument::parse (f))
-                return juce::jlimit (0, juce::jmax (0, numSizes - 1), x->getIntAttribute ("defaultSize", 0));
-        return 0;
+        return juce::jlimit (0, juce::jmax (0, numSizes - 1), NineHandsSettings::getInt (file (plugin), "defaultSize", 0));
     }
 
     inline void setDefaultIndex (const juce::String& plugin, int idx)
     {
-        const auto f = file (plugin);
-        juce::XmlElement x ("NineHandsSettings");
-        if (f.existsAsFile())
-            if (auto old = juce::XmlDocument::parse (f))
-                x = *old;
-        x.setAttribute ("defaultSize", juce::jmax (0, idx));
-        f.getParentDirectory().createDirectory();
-        x.writeTo (f);
+        NineHandsSettings::setInt (file (plugin), "defaultSize", juce::jmax (0, idx));
     }
 }

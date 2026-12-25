@@ -1100,7 +1100,6 @@ void ImpulseProcessor::getStateInformation (juce::MemoryBlock& dest)
     auto xml = buildStateXml (true);
     xml->setAttribute ("preset", presetName);
     xml->setAttribute ("snap", presetSnapshot);
-    xml->setAttribute ("uiScale", uiScaleIdx.load());
     xml->setAttribute ("accent", juce::String::toHexString ((juce::int64) accentColour.load()));
     xml->setAttribute ("lastFolder", lastFolder.getFullPathName());
     copyXmlToBinary (*xml, dest);
@@ -1113,8 +1112,6 @@ void ImpulseProcessor::setStateInformation (const void* data, int size)
     applyStateXml (*xml);
     presetName = xml->getStringAttribute ("preset");
     presetSnapshot = xml->hasAttribute ("snap") ? xml->getStringAttribute ("snap") : snapshotString();
-    uiScaleIdx = juce::jlimit (-1, 2, xml->getIntAttribute ("uiScale", -1));
-    uiScaleIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
     if (xml->hasAttribute ("accent")) accentColour = 0xff000000u | (juce::uint32) xml->getStringAttribute ("accent").getHexValue64();
     const juce::File lf (xml->getStringAttribute ("lastFolder"));
     if (lf.isDirectory()) lastFolder = lf;

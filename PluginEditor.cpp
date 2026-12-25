@@ -1031,10 +1031,10 @@ public:
         {
             const auto t = proc.learnAssignText (learnIdx);
             const juce::String name = ImpulseProcessor::learnDef (learnIdx).name;
-            MenuStyle::header (m, MenuStyle::icoMix, col::accent, name, t == "none" ? juce::String ("MIDI: not assigned") : "MIDI: " + t);
+            MenuStyle::header (m, MenuStyle::icoMix, col::accent, name, t == "none" ? juce::String ("MIDI: Not Assigned") : "MIDI: " + t);
             m.addItem (1000 + learnIdx, "MIDI Learn: " + name, true, lt == learnIdx);
             m.addItem (1100 + learnIdx, "Clear MIDI: " + name, t != "none");
-            m.addItem (1200, "Cancel MIDI learn", lt >= 0);
+            m.addItem (1200, "Cancel MIDI Learn", lt >= 0);
             return m;
         }
         MenuStyle::header (m, MenuStyle::icoParams, col::accent, "Impulse", "IR loader  v" JucePlugin_VersionString);
@@ -1044,15 +1044,15 @@ public:
             juce::PopupMenu loadM, saveM;
             names = proc.getPresetNames();
             const auto cur = proc.getPresetName();
-            loadM.addItem (500, "Init (empty)");
+            loadM.addItem (500, "Init (Empty)");
             loadM.addSeparator();
             if (names.isEmpty()) loadM.addItem (590, "No preset saved yet", false);
             for (int i = 0; i < names.size() && i < 400; ++i) loadM.addItem (600 + i, names[i], true, names[i] == cur);
             loadM.addSeparator();
-            NineHandsMenu::addItem (loadM, 505, "Import preset from file...", NineHandsMenu::icoLoad);
+            NineHandsMenu::addItem (loadM, 505, "Import Preset From File...", NineHandsMenu::icoLoad);
             addSaveItems (saveM);
-            m.addSubMenu ("Load user preset", loadM);
-            m.addSubMenu ("Save user preset", saveM);
+            m.addSubMenu ("Load User Preset", loadM);
+            m.addSubMenu ("Save User Preset", saveM);
             m.addSeparator();
         }
 
@@ -1061,19 +1061,19 @@ public:
             const auto inf = proc.getInfo (slot);
             slotPath = inf.path;
             m.addSectionHeader (juce::String ("IR ") + (slot == 0 ? "A" : "B") + (inf.loaded ? ": " + inf.name : juce::String()));
-            m.addItem (305, "Open IR library...");
-            m.addItem (300, "Load IR file...");
-            m.addItem (301, "Previous IR in folder");
-            m.addItem (302, "Next IR in folder");
-            m.addItem (303, "Show in folder", inf.loaded && juce::File (inf.path).existsAsFile());
+            m.addItem (305, "Open IR Library...");
+            m.addItem (300, "Load IR File...");
+            m.addItem (301, "Previous IR In Folder");
+            m.addItem (302, "Next IR In Folder");
+            m.addItem (303, "Show In Folder", inf.loaded && juce::File (inf.path).existsAsFile());
             m.addItem (304, "Clear", inf.loaded);
             if (inf.loaded)
-                m.addItem (306, "Gain applied: " + juce::String (inf.normDb, 1) + " dB" + (inf.isLong ? "  (long IR / reverb)" : "  (cab IR)"), false);
+                m.addItem (306, "Gain Applied: " + juce::String (inf.normDb, 1) + " dB" + (inf.isLong ? "  (Long IR / Reverb)" : "  (Cab IR)"), false);
             if (inf.loaded && proc.getAutoAlign() && proc.getInfo (1 - slot).loaded)
             {
                 const auto other = proc.getInfo (1 - slot);
                 const float shift = inf.alignMs > 0.0005f ? inf.alignMs : -other.alignMs;
-                m.addItem (307, "Auto Align: " + (std::abs (shift) < 0.0005f ? juce::String ("already in time")
+                m.addItem (307, "Auto Align: " + (std::abs (shift) < 0.0005f ? juce::String ("Already In Time")
                                                   : (shift > 0 ? "+" : "") + juce::String (shift, 2) + " ms")
                                 + "  (match " + juce::String ((int) std::lround (std::abs (proc.getAlignQuality()) * 100.0f)) + " %)", false);
             }
@@ -1123,18 +1123,18 @@ public:
         {
             const int i = k == ImpulseProcessor::numLearn - 1 ? 9 : (k >= 9 ? k + 1 : k);      // Power en dernier
             const auto t = proc.learnAssignText (i);
-            NineHandsMenu::addItem (midi, 1000 + i, juce::String ("Learn: ") + ImpulseProcessor::learnDef (i).name + " (" + (t == "none" ? juce::String ("not assigned") : t) + ")",
+            NineHandsMenu::addItem (midi, 1000 + i, juce::String ("Learn: ") + ImpulseProcessor::learnDef (i).name + " (" + (t == "none" ? juce::String ("Not Assigned") : t) + ")",
                                     i == 9 ? NineHandsMenu::icoSwitch : NineHandsMenu::icoMidi, true, lt == i);
         }
         midi.addSeparator();
-        midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
-        midi.addItem (1201, "Clear all MIDI assignments");
+        midi.addItem (1200, "Cancel MIDI Learn", lt >= 0);
+        midi.addItem (1201, "Clear All MIDI Assignments");
         m.addSubMenu ("MIDI", midi);
         m.addSeparator();
 
         juce::PopupMenu sizes;
         addSizeItems (sizes, *this);
-        m.addSubMenu ("Plugin size", sizes);
+        m.addSubMenu ("Plugin Size", sizes);
         NineHandsMenu::addItem (m, 2, "Colour", NineHandsMenu::icoGlow);
         return m;
     }
@@ -1194,7 +1194,7 @@ private:
     {
         const auto names = proc.getPresetNames();
         const auto cur = proc.getPresetName();
-        m.addItem (500, "Init (empty)");
+        m.addItem (500, "Init (Empty)");
         m.addSeparator();
         if (names.isEmpty()) m.addItem (590, "No preset saved yet", false);
         for (int i = 0; i < names.size() && i < 400; ++i) m.addItem (600 + i, names[i], true, names[i] == cur);
@@ -1205,23 +1205,23 @@ private:
     void addSaveItems (juce::PopupMenu& m)
     {
         const auto cur = proc.getPresetName();
-        m.addItem (502, "Save preset as...");
-        m.addItem (501, cur.isNotEmpty() ? "Save \"" + cur + "\"" : juce::String ("Save preset"), cur.isNotEmpty());
-        NineHandsMenu::addItem (m, 503, cur.isNotEmpty() ? "Delete \"" + cur + "\"" : juce::String ("Delete preset"), NineHandsMenu::icoClear, cur.isNotEmpty());
+        m.addItem (502, "Save Preset As...");
+        m.addItem (501, cur.isNotEmpty() ? "Save \"" + cur + "\"" : juce::String ("Save Preset"), cur.isNotEmpty());
+        NineHandsMenu::addItem (m, 503, cur.isNotEmpty() ? "Delete \"" + cur + "\"" : juce::String ("Delete Preset"), NineHandsMenu::icoClear, cur.isNotEmpty());
         m.addSeparator();
-        m.addItem (504, "Export preset to file...");
-        m.addItem (506, "Open presets folder");
+        m.addItem (504, "Export Preset To File...");
+        m.addItem (506, "Open Presets Folder");
     }
     void addPresetFileItems (juce::PopupMenu& m)
     {
         const auto cur = proc.getPresetName();
-        m.addItem (501, cur.isNotEmpty() ? "Save \"" + cur + "\"" : juce::String ("Save preset"), cur.isNotEmpty());
-        m.addItem (502, "Save preset as...");
-        m.addItem (503, cur.isNotEmpty() ? "Delete \"" + cur + "\"" : juce::String ("Delete preset"), cur.isNotEmpty());
+        m.addItem (501, cur.isNotEmpty() ? "Save \"" + cur + "\"" : juce::String ("Save Preset"), cur.isNotEmpty());
+        m.addItem (502, "Save Preset As...");
+        m.addItem (503, cur.isNotEmpty() ? "Delete \"" + cur + "\"" : juce::String ("Delete Preset"), cur.isNotEmpty());
         m.addSeparator();
-        m.addItem (504, "Export preset to file...");
-        m.addItem (505, "Import preset from file...");
-        m.addItem (506, "Open presets folder");
+        m.addItem (504, "Export Preset To File...");
+        m.addItem (505, "Import Preset From File...");
+        m.addItem (506, "Open Presets Folder");
     }
     bool handlePresetChoice (int r, const juce::StringArray& names)
     {
@@ -1246,7 +1246,10 @@ private:
         MenuStyle::header (m, MenuStyle::icoPreset, col::accent, "Presets", proc.getPresetName());
         const auto names = addPresetItems (m);
         juce::Component::SafePointer<ImpulseContent> sp (this);
-        MenuStyle::styled (m, menuLookFor (this)).showMenuAsync (menuOptions (localAreaToGlobal (toInt (rPreset))),
+        // centre sur la case du preset
+        auto* look = menuLookFor (this);
+        const auto at = NineHandsWindow::centredOn (m, look != nullptr ? *look : getLookAndFeel(), localAreaToGlobal (toInt (rPreset)));
+        MenuStyle::styled (m, look).showMenuAsync (menuOptions (at.getTargetScreenArea()).withMinimumWidth (at.getMinimumWidth()),
                          [sp, names] (int r) { if (sp != nullptr) sp->handlePresetChoice (r, names); });
     }
 
@@ -1307,7 +1310,7 @@ private:
                                   if (sp == nullptr) return;
                                   auto f = fc.getResult();
                                   if (f == juce::File()) return;
-                                  if (! f.hasFileExtension ("impulse")) f = f.withFileExtension ("impulse");
+                                  f = NineHandsSettings::withExtension (f, "impulse");
                                   sp->showStatus (sp->proc.exportPreset (f) ? "Preset exported: " + f.getFileName() : juce::String ("Export failed"));
                               });
     }
@@ -1330,7 +1333,7 @@ private:
 
     void askPresetName()
     {
-        auto* aw = new juce::AlertWindow ("Save preset", "Preset name (IRs are saved inside the preset):", juce::MessageBoxIconType::NoIcon);
+        auto* aw = new juce::AlertWindow ("Save Preset", "Preset name (IRs are saved inside the preset):", juce::MessageBoxIconType::NoIcon);
         aw->addTextEditor ("name", proc.getPresetName().isNotEmpty() ? proc.getPresetName() : juce::String ("My preset"));
         if (auto* te = aw->getTextEditor ("name")) te->setLookAndFeel (menuLookFor (this));   // clic droit : menu standard du plugin
         aw->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -1561,7 +1564,10 @@ void ImpulseEditor::checkRenderer()
 {
     if ((void*) getPeer() != lastPeer || juce::Time::getMillisecondCounter() - lastRendererCheck >= 1000)
         useSoftwareRenderer();
-    if (! stacked) hostLock.track (*this);
+    if (stacked) return;                          // vue collee sous Ampire : sa taille vient d'Ampire
+    hostLock.track (*this);
+    sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiScaleIdx.load(), numSizes)); },
+                     [this] (int) { applyScaleIndex (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiScaleIdx.load(), numSizes)); });
 }
 
 void ImpulseEditor::resetRenderer()
@@ -1643,10 +1649,11 @@ void ImpulseEditor::setScaleIndex (int idx)
     applyScaleIndex (idx < 0 ? WigaWindowSize::defaultIndex (JucePlugin_Name, numSizes) : idx);
 }
 
+int ImpulseEditor::scaleWidth (int idx) { return (int) std::lround (kWin * kScales[juce::jlimit (0, numSizes - 1, idx)]); }
+
 void ImpulseEditor::applyScaleIndex (int idx)
 {
-    idx = juce::jlimit (0, numSizes - 1, idx);
-    const int w = (int) std::lround (kWin * kScales[idx]);
+    const int w = scaleWidth (idx);
     setSize (w, (int) std::lround ((double) w * kVisH / kVisW));
     if (! stacked) hostLock.enforce();
 }
@@ -1671,11 +1678,11 @@ static void addSizeItems (juce::PopupMenu& m, juce::Component& c)
     juce::PopupMenu defSizes;
     for (int i = 0; i < ImpulseEditor::numSizes; ++i)
     {
-        m.addItem (NineHandsWindow::idSize + i, juce::String (names[i]) + (i == def ? "  (default)" : ""), true, cur == i);
+        m.addItem (NineHandsWindow::idSize + i, juce::String (names[i]) + (i == def ? "  (Default)" : ""), true, cur == i);
         defSizes.addItem (NineHandsWindow::idDefault + i, names[i], true, i == def);
     }
     m.addSeparator();
-    m.addSubMenu ("Default size", defSizes);
+    m.addSubMenu ("Default Size", defSizes);
 }
 
 static bool handleSizeChoice (int r, juce::Component* c)

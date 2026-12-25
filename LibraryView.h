@@ -1687,9 +1687,9 @@ private:
         juce::PopupMenu mm;
         const auto root = proc.library.getRoot();
         mm.addSectionHeader (root.isDirectory() ? root.getFullPathName() : juce::String ("No IR folder yet"));
-        mm.addItem (1, "Choose IR folder...");
-        mm.addItem (2, "Load a single file...");
-        mm.addItem (3, "Show IR folder", root.isDirectory());
+        mm.addItem (1, "Choose IR Folder...");
+        mm.addItem (2, "Load A Single File...");
+        mm.addItem (3, "Show IR Folder", root.isDirectory());
         juce::Component::SafePointer<LibraryPanel> sp (this);
         MenuStyle::styled (mm, menuLookFor (anchor())).showMenuAsync (juce::PopupMenu::Options(), [sp] (int r)
         {
@@ -1717,10 +1717,10 @@ private:
     {
         juce::PopupMenu mm;
         MenuStyle::header (mm, MenuStyle::icoLoad, "Re-sync", "Tones synced by Impulse, Ampire or NAMMAN");
-        mm.addItem (1, "Scan my IR folder");
-        mm.addItem (2, "Add a folder...");
+        mm.addItem (1, "Scan My IR Folder");
+        mm.addItem (2, "Add A Folder...");
         mm.addSeparator();
-        mm.addItem (3, "Update all synced tones");
+        mm.addItem (3, "Update All Synced Tones");
         juce::Component::SafePointer<LibraryPanel> sp (this);
         MenuStyle::styled (mm, menuLookFor (anchor())).showMenuAsync (juce::PopupMenu::Options(), [sp] (int r)
         {
@@ -1751,7 +1751,7 @@ private:
     void versionsMenu()
     {
         juce::PopupMenu mm;
-        mm.addSectionHeader ("Captures kept when syncing");
+        mm.addSectionHeader ("Captures Kept When Syncing");
         const char* desc[] = { "Best version (A2, else A1)", "A2 only", "A1 only", "Custom only", "All versions" };
         for (int i = 0; i < t3k::numVersionModes; ++i) mm.addItem (i + 1, desc[i], true, client->getVersionMode() == i);
         juce::Component::SafePointer<LibraryPanel> sp (this);
@@ -1774,7 +1774,7 @@ private:
                                (r.isA2 ? juce::String ("A2") : r.family) + juce::String::fromUTF8 ("  \xc2\xb7  ") + juce::File (r.path).getParentDirectory().getFileName());
             mm.addItem (1, "Load");
             mm.addItem (2, "Favourite", true, proc.library.isFavourite (r.path));
-            mm.addItem (3, "Show in folder");
+            mm.addItem (3, "Show In Folder");
             mm.addSeparator();
             mm.addItem (red (4, "Delete IR..."));
             MenuStyle::styled (mm, menuLookFor (anchor())).showMenuAsync (juce::PopupMenu::Options(), [sp, r, i = h.index] (int res)
@@ -1792,10 +1792,10 @@ private:
             const int n = (h.kind == hCol1 ? col1 : col2)[h.index].count;
             MenuStyle::header (mm, MenuStyle::icoLoad, f.getFileName().length() > 34 ? f.getFileName().substring (0, 32) + juce::String::fromUTF8 ("\xe2\x80\xa6") : f.getFileName(),
                                "Folder" + juce::String::fromUTF8 ("  \xc2\xb7  ") + juce::String (n) + (n == 1 ? " IR" : " IRs"));
-            mm.addItem (1, "Show in folder");
-            mm.addItem (2, "Rename folder...");
+            mm.addItem (1, "Show In Folder");
+            mm.addItem (2, "Rename Folder...");
             mm.addSeparator();
-            mm.addItem (red (3, "Delete folder..."));
+            mm.addItem (red (3, "Delete Folder..."));
             MenuStyle::styled (mm, menuLookFor (anchor())).showMenuAsync (juce::PopupMenu::Options(), [sp, f, n] (int res)
             {
                 if (sp == nullptr) return;
@@ -1809,12 +1809,12 @@ private:
             const auto t = tones[h.index];
             t3k::Local l;
             const bool have = client->findLocal (t.id, l);
-            mm.addItem (1, have ? "Sync again" : "Sync");
-            mm.addItem (4, "Rename folder...", have);
-            mm.addItem (2, "Show in folder", have);
-            mm.addItem (3, "Open on TONE3000");
+            mm.addItem (1, have ? "Sync Again" : "Sync");
+            mm.addItem (4, "Rename Folder...", have);
+            mm.addItem (2, "Show In Folder", have);
+            mm.addItem (3, "Open On TONE3000");
             mm.addSeparator();
-            mm.addItem (5, "Ask for the folder name when syncing", true, client->getAskFolderName());
+            mm.addItem (5, "Ask For The Folder Name When Syncing", true, client->getAskFolderName());
             MenuStyle::styled (mm, menuLookFor (anchor())).showMenuAsync (juce::PopupMenu::Options(), [sp, t, have, folder = l.folder] (int res)
             {
                 if (sp == nullptr) return;

@@ -1,5 +1,11 @@
 # Impulse - historique des modifications
 
+## 1.8.1 (25 déc. 2026)
+- Le menu des presets s'ouvre centré sur la case du preset.
+- Taille par défaut de la fenêtre : elle est gardée dans tous les cas (projet rouvert, chaîne ou preset rappelé), et les fenêtres déjà ouvertes la suivent.
+- Réglages communs à toutes les fenêtres (taille par défaut, couleurs, dossiers) : ils ne peuvent plus se perdre.
+- Menus communs avec une majuscule à chaque mot.
+
 ## 1.8.0 (25 déc. 2026)
 - Alignement automatique de A et B (clic droit > Settings > Auto Align A / B, activé sur les nouvelles instances) : les deux IR arrivent en même temps, plus de son creux quand on mélange deux micros. Le décalage appliqué s'affiche sous les infos de l'IR et dans le clic droit de chaque IR. Les projets et presets existants gardent leur son tant qu'on ne l'active pas.
 - A et B en opposition de polarité (ils s'annulent) : message dans la ligne d'état et dans le clic droit, il suffit d'appuyer sur Ø.
